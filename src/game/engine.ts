@@ -123,6 +123,7 @@ export class SkycrashEngine {
   private winnerId: string | null = null;
   private scoreboard: ScoreRow[] = [];
   private sharedMatchState: SharedMatchState | null = null;
+  private livePlayerIds = new Set<string>();
   private localElimSent = false;
 
   // Camera state
@@ -279,6 +280,7 @@ export class SkycrashEngine {
     this.localPlayerId = selfId;
     this.isHost = isHost;
     this.sharedMatchState = matchState;
+    this.livePlayerIds = new Set(players.map((p) => p.id));
 
     if (!matchState || matchState.phase === 'lobby') {
       if (this.mode === 'multiplayer' && this.phase !== 'lobby') {
@@ -298,7 +300,7 @@ export class SkycrashEngine {
       this.interpolator.clear();
       this.lastLocalRemoteHitAt.clear();
 
-      this.setupRoundActors(players, matchState.spawnOrder);
+      this.setupRoundActors(players, matchState.spawnOrder, true);
       this.matchStartEpoch = matchState.matchStartEpoch;
       this.lastCountdownBeep = -1;
       this.currentShrinkRing = matchState.shrinkRingIndex;
@@ -427,11 +429,21 @@ export class SkycrashEngine {
     this.emitHudNow();
   }
 
-  private setupRoundActors(players: PlayerProfile[], spawnOrder: string[]): void {
+  private setupRoundActors(
+    players: PlayerProfile[],
+    spawnOrder: string[],
+    strict = false
+  ): void {
     const profileMap = new Map(players.map((p) => [p.id, p]));
     const orderedIds = spawnOrder.filter((id) => profileMap.has(id));
+    if (!strict) {
+      for (const p of players) {
+        if (!orderedIds.includes(p.id)) orderedIds.push(p.id);
+      }
+    }
+    // Keep profiles for everyone (including late joiners) for scoreboard / kill feed lookups
     for (const p of players) {
-      if (!orderedIds.includes(p.id)) orderedIds.push(p.id);
+      this.profiles.set(p.id, p);
     }
 
     const spawns = this.arena.getSpawnPoints(orderedIds.length);
@@ -690,7 +702,7 @@ export class SkycrashEngine {
           craft.boosting = sampled.boost;
           craft.superBoostUntil = sampled.superBoost ? nowPerf + 200 : 0;
           craft.shieldUntil = sampled.shield ? nowPerf + 200 : 0;
-          craft.alive = sampled.alive;
+          craft.alive = sampled.alive && !this.eliminatedOrder.includes(id);
         }
       }
 
@@ -1064,6 +1076,16 @@ export class SkycrashEngine {
 
   private updateMultiplayerHostDirector(nowEpoch: number): void {
     if (!this.sharedMatchState) return;
+
+    // Disconnected players are eliminated so the round can still end with a winner
+    if (this.livePlayerIds.size > 0) {
+      for (const id of this.sharedMatchState.spawnOrder) {
+        if (!this.livePlayerIds.has(id) && !this.sharedMatchState.eliminatedIds.includes(id)) {
+          this.hostRegisterElimination(id, null);
+          return;
+        }
+      }
+    }
     let dirty = false;
     let nextState = this.sharedMatchState;
 
