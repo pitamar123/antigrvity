@@ -81,12 +81,46 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
           )}
         </div>
 
+        {/* End-of-Match MVP Awards Strip */}
+        {hud.mvpHighlights.length > 0 && (
+          <div
+            className={`mt-4 grid gap-2 ${
+              hud.mvpHighlights.length === 1
+                ? 'grid-cols-1'
+                : hud.mvpHighlights.length === 2
+                  ? 'grid-cols-2'
+                  : 'grid-cols-3'
+            }`}
+          >
+            {hud.mvpHighlights.map((award) => (
+              <div
+                key={award.label}
+                className="flex flex-col items-center rounded-2xl border border-white/12 bg-white/6 px-2.5 py-2 text-center"
+              >
+                <span className="text-[9px] font-extrabold tracking-widest text-amber-300/90 uppercase">
+                  {award.label}
+                </span>
+                <span
+                  className="mt-0.5 max-w-full truncate text-xs font-bold"
+                  style={{ color: award.playerColor }}
+                >
+                  {award.playerName}
+                </span>
+                <span className="font-mono text-[11px] font-extrabold text-white/85">
+                  {award.statText}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Rankings Table */}
-        <div className="mt-5 overflow-hidden rounded-2xl border border-white/12 bg-white/5">
-          <div className="grid grid-cols-[44px_1fr_72px_68px] border-b border-white/10 bg-white/5 px-4 py-2 text-[11px] font-bold tracking-wider text-white/55 uppercase">
+        <div className="mt-4 overflow-hidden rounded-2xl border border-white/12 bg-white/5">
+          <div className="grid grid-cols-[44px_1fr_56px_62px_54px] border-b border-white/10 bg-white/5 px-4 py-2 text-[11px] font-bold tracking-wider text-white/55 uppercase">
             <span>{isSkyball ? 'Team' : 'Rank'}</span>
             <span>Pilot</span>
             <span className="text-right">{isSkyball ? 'Goals' : 'KOs'}</span>
+            <span className="text-right">{isSkyball ? 'Saves' : 'Time'}</span>
             <span className="text-right">Wins</span>
           </div>
 
@@ -94,10 +128,12 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
             {hud.scoreboard.map((row) => {
               const isSelf = row.id === selfId;
               const isFirst = row.placement === 1;
+              const mins = Math.floor(row.survivalSec / 60);
+              const secs = row.survivalSec % 60;
               return (
                 <div
                   key={row.id}
-                  className={`grid grid-cols-[44px_1fr_72px_68px] items-center px-4 py-2.5 text-sm ${
+                  className={`grid grid-cols-[44px_1fr_56px_62px_54px] items-center px-4 py-2.5 text-sm ${
                     isFirst ? 'bg-amber-400/10' : isSelf ? 'bg-cyan-400/10' : ''
                   }`}
                 >
@@ -140,6 +176,9 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
                     )}
                   </div>
                   <div className="text-right font-mono font-bold text-cyan-200">{row.knockouts}</div>
+                  <div className="text-right font-mono text-xs font-bold text-emerald-200">
+                    {isSkyball ? row.saves : `${mins}:${String(secs).padStart(2, '0')}`}
+                  </div>
                   <div className="text-right font-mono font-bold text-amber-200">{row.totalWins}</div>
                 </div>
               );

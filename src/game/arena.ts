@@ -374,37 +374,68 @@ export class HexArena {
 
       if (tile.dropAt !== null && nowEpochMs >= tile.dropAt) {
         tile.phase = 'falling';
-      } else if (tile.warnAt !== null && nowEpochMs >= tile.warnAt) {
-        tile.phase = 'warning';
-      }
-
-      if (tile.phase === 'warning' && tile.warnAt !== null && tile.dropAt !== null) {
+      } else if (tile.warnAt !== null && tile.dropAt !== null && nowEpochMs >= tile.warnAt) {
         const span = Math.max(1, tile.dropAt - tile.warnAt);
         const progress = Math.min(1, Math.max(0, (nowEpochMs - tile.warnAt) / span));
-        const flashRate = 6 + progress * 16;
-        const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * flashRate);
+        tile.phase = progress < 0.5 ? 'cracked' : 'shaking';
+      }
 
-        // Darken top slab slightly while warning fissure cracks blaze brightly on top
-        this.colorScratch.setHex(tile.baseTopColor).lerp(this.colorScratch2.setHex(0x221f24), 0.35 + progress * 0.3);
-        this.topInst.setColorAt(tile.index, this.colorScratch);
+      if (
+        (tile.phase === 'cracked' || tile.phase === 'shaking') &&
+        tile.warnAt !== null &&
+        tile.dropAt !== null
+      ) {
+        const span = Math.max(1, tile.dropAt - tile.warnAt);
+        const progress = Math.min(1, Math.max(0, (nowEpochMs - tile.warnAt) / span));
 
-        this.colorScratch.copy(this.warnStartCol).lerp(this.warnEndCol, progress);
-        this.rimInst.setColorAt(tile.index, this.colorScratch);
+        if (tile.phase === 'cracked') {
+          // Stage 2: Cracked / Warning — glowing hairline fissures & amber trim, steady floor (readable early!)
+          const stageT = progress * 2.0; // 0..1 within cracked stage
+          const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * (4.5 + stageT * 3.5));
 
-        // Pulse fissure crack brightness
-        this.colorScratch2.copy(this.colorScratch).multiplyScalar(0.85 + pulse * 0.75);
-        this.crackInst.setColorAt(tile.index, this.colorScratch2);
+          this.colorScratch
+            .setHex(tile.baseTopColor)
+            .lerp(this.colorScratch2.setHex(0x2d2428), 0.18 + stageT * 0.22);
+          this.topInst.setColorAt(tile.index, this.colorScratch);
 
-        const shake = (0.04 + progress * 0.14) * (0.4 + pulse * 0.6);
-        this.writeTileMatrices(
-          tile,
-          tile.x + (Math.random() - 0.5) * shake,
-          (Math.random() - 0.5) * shake * 0.65,
-          tile.z + (Math.random() - 0.5) * shake,
-          0,
-          0,
-          true
-        );
+          this.colorScratch
+            .setHex(tile.baseRimColor)
+            .lerp(this.warnStartCol, 0.55 + stageT * 0.45);
+          this.rimInst.setColorAt(tile.index, this.colorScratch);
+
+          this.colorScratch2.copy(this.warnStartCol).multiplyScalar(0.55 + pulse * 0.35);
+          this.crackInst.setColorAt(tile.index, this.colorScratch2);
+
+          this.writeTileMatrices(tile, tile.x, 0, tile.z, 0, 0, true);
+        } else {
+          // Stage 3: Shaking — intense crimson-hot cracks + escalating physical tremor right before falling!
+          const stageT = (progress - 0.5) * 2.0; // 0..1 within shaking stage
+          const flashRate = 10 + stageT * 18;
+          const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * flashRate);
+
+          this.colorScratch
+            .setHex(tile.baseTopColor)
+            .lerp(this.colorScratch2.setHex(0x1f1418), 0.42 + stageT * 0.32);
+          this.topInst.setColorAt(tile.index, this.colorScratch);
+
+          this.colorScratch.copy(this.warnStartCol).lerp(this.warnEndCol, 0.35 + stageT * 0.65);
+          this.rimInst.setColorAt(tile.index, this.colorScratch);
+
+          this.colorScratch2.copy(this.colorScratch).multiplyScalar(1.0 + pulse * 0.85);
+          this.crackInst.setColorAt(tile.index, this.colorScratch2);
+
+          const shake = (0.07 + stageT * 0.18) * (0.45 + pulse * 0.55);
+          const tiltJitter = (0.02 + stageT * 0.055) * (Math.random() - 0.5);
+          this.writeTileMatrices(
+            tile,
+            tile.x + (Math.random() - 0.5) * shake,
+            (Math.random() - 0.5) * shake * 0.7 - stageT * 0.08,
+            tile.z + (Math.random() - 0.5) * shake,
+            tiltJitter,
+            -tiltJitter,
+            true
+          );
+        }
 
         matrixDirty = true;
         colorDirty = true;
@@ -444,7 +475,10 @@ export class HexArena {
   public isSupported(x: number, z: number): boolean {
     const { q, r } = worldToAxialRound(x, z);
     const tile = this.tiles.get(hexKey(q, r));
-    if (tile && (tile.phase === 'intact' || tile.phase === 'warning')) {
+    if (
+      tile &&
+      (tile.phase === 'intact' || tile.phase === 'cracked' || tile.phase === 'shaking')
+    ) {
       const dx = x - tile.x;
       const dz = z - tile.z;
       if (dx * dx + dz * dz <= (HEX_RADIUS * 1.06) ** 2) {
@@ -462,7 +496,12 @@ export class HexArena {
     ];
     for (const [dq, dr] of neighbors) {
       const nTile = this.tiles.get(hexKey(q + dq, r + dr));
-      if (!nTile || (nTile.phase !== 'intact' && nTile.phase !== 'warning')) continue;
+      if (
+        !nTile ||
+        (nTile.phase !== 'intact' && nTile.phase !== 'cracked' && nTile.phase !== 'shaking')
+      ) {
+        continue;
+      }
       const dx = x - nTile.x;
       const dz = z - nTile.z;
       if (dx * dx + dz * dz <= (HEX_RADIUS * 0.96) ** 2) {
@@ -498,8 +537,8 @@ export class HexArena {
 
   public getSpawnPoints(count: number): Array<{ x: number; z: number; yaw: number }> {
     const safeCount = Math.max(1, count);
-    // Spacious outer-mid spawn ring on our 7-ring arena so 10 players have plenty of breathing room!
-    const spawnDist = Math.min(ARENA_RINGS - 1.6, 5.2) * HEX_RADIUS * 1.62;
+    // Spacious outer-mid spawn ring on our 10-ring arena so 10 players have rich opening positioning!
+    const spawnDist = Math.min(ARENA_RINGS - 2.2, 7.4) * HEX_RADIUS * 1.62;
     const points: Array<{ x: number; z: number; yaw: number }> = [];
     for (let i = 0; i < safeCount; i++) {
       const angle = (i / safeCount) * Math.PI * 2;

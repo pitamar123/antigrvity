@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { MAX_PLAYERS, NEON_COLORS } from '../game/constants';
 import { buildInviteLink, normalizeRoomCode } from '../net/room';
-import type { GameMode, QualityTier } from '../types/game';
+import type { GameMode, QualityTier, SkyballDurationMin } from '../types/game';
 import type { RoomStatusSnapshot } from '../types/net';
 import { ConnectionBadge } from './ConnectionBadge';
 
@@ -32,6 +32,7 @@ interface LobbyScreenProps {
   nickname: string;
   color: string;
   selectedMode: GameMode;
+  skyballDurationMin: SkyballDurationMin;
   joinCodeInput: string;
   invitedFromUrl: boolean;
   roomStatus: RoomStatusSnapshot;
@@ -43,6 +44,7 @@ interface LobbyScreenProps {
   onNicknameChange: (name: string) => void;
   onColorChange: (hex: string) => void;
   onSelectMode: (mode: GameMode) => void;
+  onSelectSkyballDuration: (min: SkyballDurationMin) => void;
   onSwapTeam: () => void;
   onJoinCodeInputChange: (code: string) => void;
   onCreateRoom: () => void;
@@ -66,6 +68,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   nickname,
   color,
   selectedMode,
+  skyballDurationMin,
   joinCodeInput,
   invitedFromUrl,
   roomStatus,
@@ -77,6 +80,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onNicknameChange,
   onColorChange,
   onSelectMode,
+  onSelectSkyballDuration,
   onSwapTeam,
   onJoinCodeInputChange,
   onCreateRoom,
@@ -94,6 +98,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     touch && typeof document !== 'undefined' && Boolean(document.documentElement.requestFullscreen);
 
   const activeMode: GameMode = roomStatus.connected ? roomStatus.selectedMode : selectedMode;
+  const activeDuration: SkyballDurationMin = roomStatus.connected
+    ? roomStatus.skyballDurationMin
+    : skyballDurationMin;
   const canPickMode = !roomStatus.connected || roomStatus.isHost;
 
   const handleFullscreen = async () => {
@@ -270,10 +277,39 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   SKYBALL
                 </div>
                 <div className="mt-0.5 text-[10px] font-medium text-white/60">
-                  3D Rocket Soccer
+                  1.5× Rocket Soccer
                 </div>
               </button>
             </div>
+
+            {/* SKYBALL Match Length Selector (5m / 7m) */}
+            {activeMode === 'skyball' && (
+              <div className="mt-2.5 flex items-center justify-between rounded-xl border border-cyan-400/25 bg-cyan-500/8 px-3 py-1.5">
+                <span className="text-[11px] font-bold tracking-wider text-cyan-200/90 uppercase">
+                  Match Length
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {([5, 7] as const).map((min) => {
+                    const selected = activeDuration === min;
+                    return (
+                      <button
+                        key={min}
+                        type="button"
+                        disabled={!canPickMode}
+                        onClick={() => onSelectSkyballDuration(min)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition ${
+                          selected
+                            ? 'border-cyan-300/80 bg-cyan-400/28 text-white shadow-sm'
+                            : 'border-white/12 bg-white/6 text-white/60 hover:text-white'
+                        } ${!canPickMode ? 'cursor-default opacity-85' : ''}`}
+                      >
+                        {min} min
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Pilot Identity */}
@@ -659,10 +695,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
             <div className="flex items-center justify-between gap-3">
               <span className="text-white/65">
-                {activeMode === 'skyball' ? 'Power Shot Boost' : 'Boost & Edge Dash'}
+                {activeMode === 'skyball' ? 'Boost (2× Quick Flip)' : 'Boost & Edge Save'}
               </span>
               <span className="rounded bg-white/12 px-2 py-0.5 font-mono text-[11px] text-cyan-200">SPACE</span>
             </div>
+            {activeMode === 'skyball' && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-white/65">Ball-Cam / Quick Flip</span>
+                <span className="rounded bg-white/12 px-2 py-0.5 font-mono text-[11px] text-amber-200">C / Q</span>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-3">
               <span className="text-white/65">Trigger Power-Up</span>
               <span className="rounded bg-white/12 px-2 py-0.5 font-mono text-[11px] text-amber-200">SHIFT / E</span>
@@ -672,35 +714,32 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             {activeMode === 'skyball' ? (
               <>
                 <p>
-                  <span className="font-semibold text-cyan-300">Team Cyan</span> vs{' '}
-                  <span className="font-semibold text-orange-300">Team Orange</span> (up to 5v5) in a
-                  floating 3D stadium themed to all 5 maps!
+                  <span className="font-semibold text-white">50% Bigger Stadium:</span> Smooth curved
+                  walls, 14 respawning boost pads &amp; smart Goalie / Mid / Striker bots!
                 </p>
                 <p>
-                  <span className="font-semibold text-white">Power Shots:</span> Ram the glowing ball
-                  while boosting to rocket it past defenders, or blast it with{' '}
-                  <span className="font-semibold text-cyan-300">Shockwave</span>!
+                  <span className="font-semibold text-amber-300">Quick Flip Power-Strike:</span> Double-tap{' '}
+                  <span className="font-semibold text-cyan-300">SPACE</span> or press{' '}
+                  <span className="font-semibold text-amber-200">Q</span> for booming aerial shots &amp; saves.
                 </p>
                 <p>
-                  3-minute clock with <span className="font-semibold text-amber-300">Sudden-Death Overtime</span> if tied.
+                  5m / 7m regulation, 2s slow-mo goal replays &amp;{' '}
+                  <span className="font-semibold text-amber-300">Sudden-Death Overtime</span>.
                 </p>
               </>
             ) : (
               <>
                 <p>
-                  <span className="font-semibold text-white">5 Random Worlds:</span> Every match
-                  rotates maps with unique 3D vehicles &amp; a giant 169-tile arena.
+                  <span className="font-semibold text-white">Massive 331-Tile Arena:</span> 4-stage
+                  cracking floors, Hull Stability scaling &amp; strict last-craft-standing stakes.
                 </p>
                 <p>
-                  <span className="font-semibold text-white">Edge Recovery:</span> Knocked off or
-                  stunned? Aim inward and tap <span className="font-semibold text-cyan-300">SPACE</span> to Recovery Dash back!
+                  <span className="font-semibold text-cyan-300">Clutch Edge Save:</span> Knocked off the rim?
+                  Tap <span className="font-semibold text-cyan-300">SPACE</span> to fire emergency thrusters back!
                 </p>
                 <p>
-                  Collect <span className="font-semibold text-cyan-300">Shockwave</span>,{' '}
-                  <span className="font-semibold text-amber-300">Turbo</span>,{' '}
-                  <span className="font-semibold text-emerald-300">Aegis Shield</span>,{' '}
-                  <span className="font-semibold text-slate-200">Titan Armor</span>, or{' '}
-                  <span className="font-semibold text-fuchsia-300">Magnet Anchor</span>!
+                  Mid-round <span className="font-semibold text-amber-300">Jump Pads, Speed Rings &amp; Pillars</span>{' '}
+                  plus <span className="font-semibold text-emerald-300">Repair Orbs</span> &amp; 5 combat relics!
                 </p>
               </>
             )}

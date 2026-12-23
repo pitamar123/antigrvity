@@ -1,12 +1,15 @@
 import type {
+  ActiveArenaEvent,
   ConnectionQuality,
   GameMode,
   GoalBannerInfo,
   MapId,
   MatchPhase,
+  MvpHighlight,
   PowerUpOrb,
   PowerUpType,
   ScoreRow,
+  SkyballDurationMin,
   TeamId,
 } from './game';
 
@@ -34,24 +37,29 @@ export interface SharedMatchState {
   countdownStartEpoch: number;
   matchStartEpoch: number;
   spawnOrder: string[]; // ordered player IDs for deterministic spawn ring
-  teams: Record<string, TeamId>; // assigned teams for SKYBALL (preserved across host migration)
+  teams: Record<string, TeamId>; // assigned teams for SKYBALL
   tileDrops: Record<string, { warnAt: number; dropAt: number }>; // epoch ms
+  arenaEvent?: ActiveArenaEvent | null; // SKYCRASH mid-round tactical arena event
   powerUps: PowerUpOrb[];
   eliminatedIds: string[];
   killCounts: Record<string, number>; // KOs in SKYCRASH, Goals in SKYBALL
+  saveCounts?: Record<string, number>; // Goal saves in SKYBALL
   totalWins: Record<string, number>;
   winnerId: string | null;
   winningTeam?: TeamId | null;
   scoreboard: ScoreRow[];
-  shrinkRingIndex: number; // current outermost intact ring (7 down to 0)
+  mvpHighlights?: MvpHighlight[];
+  shrinkRingIndex: number; // current outermost intact ring (10 down to 0)
   // SKYBALL authoritative match state
+  skyballDurationMin?: SkyballDurationMin;
   skyballScore?: { cyan: number; orange: number };
-  skyballClockMsRemaining?: number; // remaining regulation time at last sync
-  skyballClockAnchorEpoch?: number; // epoch when clock last resumed (0 while paused)
+  skyballClockMsRemaining?: number;
+  skyballClockAnchorEpoch?: number;
   skyballOvertime?: boolean;
-  skyballKickoffSeq?: number; // increments after every goal to reset craft positions
-  skyballKickoffEndEpoch?: number; // 3-2-1 post-goal kickoff freeze end
+  skyballKickoffSeq?: number;
+  skyballKickoffEndEpoch?: number;
   skyballGoalBanner?: GoalBannerInfo | null;
+  boostPadRespawns?: Record<string, number>; // padId -> respawn epoch ms
 }
 
 export interface PosePacket {
@@ -212,6 +220,12 @@ export type GameNetEvent =
       z: number;
     }
   | {
+      kind: 'boost_pad_claim';
+      targetId: string; // hostId
+      padId: string;
+      playerId: string;
+    }
+  | {
       kind: 'clock_ping';
       targetId: string;
       seq: number;
@@ -238,6 +252,7 @@ export interface RoomStatusSnapshot {
   isHost: boolean;
   isCreator: boolean;
   selectedMode: GameMode;
+  skyballDurationMin: SkyballDurationMin;
   players: Array<{
     id: string;
     nickname: string;

@@ -16,7 +16,7 @@ import {
   TRYSTERO_APP_ID,
 } from '../game/constants';
 import { DEFAULT_LOBBY_MAP_ID, pickRandomMapId } from '../game/maps';
-import type { ConnectionQuality, GameMode, MapId, TeamId } from '../types/game';
+import type { ConnectionQuality, GameMode, MapId, SkyballDurationMin, TeamId } from '../types/game';
 import {
   packPose,
   unpackPose,
@@ -164,6 +164,7 @@ export class RoomClient {
     modeVote: null,
   };
   private selectedMode: GameMode = 'skycrash';
+  private skyballDurationMin: SkyballDurationMin = 5;
   private currentMatch: SharedMatchState | null = null;
   private lastMapId: MapId | null = null;
   private lastError: string | null = null;
@@ -434,6 +435,9 @@ export class RoomClient {
           this.currentMatch = value;
           if (value) {
             this.selectedMode = value.gameMode ?? 'skycrash';
+            if (value.skyballDurationMin === 5 || value.skyballDurationMin === 7) {
+              this.skyballDurationMin = value.skyballDurationMin;
+            }
             this.markPeerActivity();
           }
           this.emitStatus();
@@ -805,6 +809,17 @@ export class RoomClient {
     this.emitStatus();
   }
 
+  public setSkyballDuration(minutes: SkyballDurationMin): void {
+    this.skyballDurationMin = minutes;
+    const snap = this.getSnapshot();
+    if (snap.connected && snap.isHost && this.matchState && this.selfId) {
+      if (!this.currentMatch || this.currentMatch.phase === 'lobby') {
+        this.publishLobbyModeState(this.selectedMode);
+      }
+    }
+    this.emitStatus();
+  }
+
   private publishLobbyModeState(mode: GameMode): void {
     if (!this.matchState || !this.selfId) return;
     const prevRound = this.currentMatch?.roundId ?? 0;
@@ -821,13 +836,18 @@ export class RoomClient {
       teams: {},
       tileDrops: {},
       powerUps: [],
+      arenaEvent: null,
       eliminatedIds: [],
       killCounts: {},
+      saveCounts: {},
       totalWins: { ...prevWins },
       winnerId: null,
       winningTeam: null,
       scoreboard: [],
+      mvpHighlights: [],
       shrinkRingIndex: ARENA_RINGS,
+      skyballDurationMin: this.skyballDurationMin,
+      boostPadRespawns: {},
     };
     this.currentMatch = nextMatch;
     void this.matchState.set(nextMatch);
@@ -860,6 +880,8 @@ export class RoomClient {
     }
 
     const matchStartEpoch = now + COUNTDOWN_SECONDS * 1000;
+    const durationMs =
+      this.skyballDurationMin === 7 ? 7 * 60_000 : SKYBALL_MATCH_DURATION_MS;
 
     const nextMatch: SharedMatchState = {
       gameMode,
@@ -873,20 +895,25 @@ export class RoomClient {
       teams,
       tileDrops: {},
       powerUps: [],
+      arenaEvent: null,
       eliminatedIds: [],
       killCounts: {},
+      saveCounts: {},
       totalWins: { ...prevWins },
       winnerId: null,
       winningTeam: null,
       scoreboard: [],
+      mvpHighlights: [],
       shrinkRingIndex: ARENA_RINGS,
+      skyballDurationMin: this.skyballDurationMin,
       skyballScore: { cyan: 0, orange: 0 },
-      skyballClockMsRemaining: SKYBALL_MATCH_DURATION_MS,
+      skyballClockMsRemaining: durationMs,
       skyballClockAnchorEpoch: 0,
       skyballOvertime: false,
       skyballKickoffSeq: 0,
       skyballKickoffEndEpoch: 0,
       skyballGoalBanner: null,
+      boostPadRespawns: {},
     };
 
     this.currentMatch = nextMatch;
@@ -925,6 +952,7 @@ export class RoomClient {
     if (
       evt.kind === 'impulse' ||
       evt.kind === 'ball_kick' ||
+      evt.kind === 'boost_pad_claim' ||
       evt.kind === 'clock_ping' ||
       evt.kind === 'clock_pong'
     ) {
@@ -1027,6 +1055,7 @@ export class RoomClient {
         isHost: false,
         isCreator: false,
         selectedMode: this.selectedMode,
+        skyballDurationMin: this.skyballDurationMin,
         players: [],
         modeVotes: { skycrash: 0, skyball: 0 },
         localVote: null,
@@ -1055,6 +1084,7 @@ export class RoomClient {
         isHost: false,
         isCreator: this.isCreator,
         selectedMode: this.selectedMode,
+        skyballDurationMin: this.skyballDurationMin,
         players: [],
         modeVotes: { skycrash: 0, skyball: 0 },
         localVote: null,
@@ -1165,6 +1195,7 @@ export class RoomClient {
       isHost,
       isCreator: this.isCreator,
       selectedMode: this.currentMatch?.gameMode ?? this.selectedMode,
+      skyballDurationMin: this.currentMatch?.skyballDurationMin ?? this.skyballDurationMin,
       players,
       modeVotes,
       localVote,

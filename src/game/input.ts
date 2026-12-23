@@ -5,6 +5,7 @@ export interface InputState {
   right: boolean;
   boost: boolean;
   usePowerUp: boolean;
+  quickFlip: boolean; // Double-tap Space or press Q/F (or Shift when no power-up) for Quick Flip / Power-Strike Dash
   /**
    * Optional analog steering from the touch joystick, -1..1.
    * Positive = turn left (same sign convention as pressing left).
@@ -15,18 +16,26 @@ export interface InputState {
 export class InputController {
   private keys = new Set<string>();
   private powerUpQueued = false;
+  private quickFlipQueued = false;
+  private lastBoostTapAt = 0;
   private enabled = false;
   private onMuteToggle?: () => void;
   private onSpectateNext?: () => void;
+  private onBallCamToggle?: () => void;
 
   // Touch state (virtual joystick + buttons)
   private touchX = 0; // -1 (left) .. 1 (right)
   private touchY = 0; // -1 (up/forward) .. 1 (down/back)
   private touchBoost = false;
 
-  constructor(callbacks?: { onMuteToggle?: () => void; onSpectateNext?: () => void }) {
+  constructor(callbacks?: {
+    onMuteToggle?: () => void;
+    onSpectateNext?: () => void;
+    onBallCamToggle?: () => void;
+  }) {
     this.onMuteToggle = callbacks?.onMuteToggle;
     this.onSpectateNext = callbacks?.onSpectateNext;
+    this.onBallCamToggle = callbacks?.onBallCamToggle;
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
@@ -37,6 +46,7 @@ export class InputController {
     if (!enabled) {
       this.keys.clear();
       this.powerUpQueued = false;
+      this.quickFlipQueued = false;
       this.touchX = 0;
       this.touchY = 0;
       this.touchBoost = false;
@@ -49,6 +59,13 @@ export class InputController {
   }
 
   public setTouchBoost(active: boolean): void {
+    if (active && !this.touchBoost && this.enabled) {
+      const now = performance.now();
+      if (now - this.lastBoostTapAt < 300) {
+        this.quickFlipQueued = true;
+      }
+      this.lastBoostTapAt = now;
+    }
     this.touchBoost = active;
   }
 
@@ -56,8 +73,11 @@ export class InputController {
     if (this.enabled) this.powerUpQueued = true;
   }
 
+  public triggerQuickFlip(): void {
+    if (this.enabled) this.quickFlipQueued = true;
+  }
+
   private handleKeyDown = (e: KeyboardEvent): void => {
-    // Ignore typing in input fields
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
@@ -68,9 +88,16 @@ export class InputController {
       return;
     }
 
+    if (code === 'KeyC' && this.enabled && !e.repeat) {
+      this.onBallCamToggle?.();
+      return;
+    }
+
     if (code === 'Tab' && this.enabled) {
       e.preventDefault();
-      if (!e.repeat) this.onSpectateNext?.();
+      if (!e.repeat) {
+        this.onSpectateNext?.();
+      }
       return;
     }
 
@@ -85,12 +112,20 @@ export class InputController {
       e.preventDefault();
     }
 
-    if (
-      this.enabled &&
-      !e.repeat &&
-      (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyE')
-    ) {
-      this.powerUpQueued = true;
+    if (this.enabled && !e.repeat) {
+      if (code === 'Space') {
+        const now = performance.now();
+        if (now - this.lastBoostTapAt < 280) {
+          this.quickFlipQueued = true;
+        }
+        this.lastBoostTapAt = now;
+      }
+      if (code === 'KeyQ' || code === 'KeyF') {
+        this.quickFlipQueued = true;
+      }
+      if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyE') {
+        this.powerUpQueued = true;
+      }
     }
 
     this.keys.add(code);
@@ -103,6 +138,7 @@ export class InputController {
   private handleBlur = (): void => {
     this.keys.clear();
     this.powerUpQueued = false;
+    this.quickFlipQueued = false;
     this.touchX = 0;
     this.touchY = 0;
     this.touchBoost = false;
@@ -110,7 +146,9 @@ export class InputController {
 
   public sample(): InputState {
     const usePowerUp = this.powerUpQueued;
+    const quickFlip = this.quickFlipQueued;
     this.powerUpQueued = false;
+    this.quickFlipQueued = false;
 
     if (!this.enabled) {
       return {
@@ -120,11 +158,10 @@ export class InputController {
         right: false,
         boost: false,
         usePowerUp: false,
+        quickFlip: false,
       };
     }
 
-    // Joystick: any push that isn't clearly "down" accelerates, so you can
-    // steer and thrust with a single thumb. Pulling down brakes/reverses.
     const stickMag = Math.hypot(this.touchX, this.touchY);
     const touchForward = stickMag > 0.2 && this.touchY < 0.4;
     const touchBackward = stickMag > 0.35 && this.touchY >= 0.45;
@@ -145,6 +182,7 @@ export class InputController {
       right: keyRight,
       boost: this.keys.has('Space') || this.touchBoost,
       usePowerUp,
+      quickFlip,
       steer: steer !== 0 ? steer : undefined,
     };
   }

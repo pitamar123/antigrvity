@@ -4,9 +4,27 @@ export type GameMode = 'skycrash' | 'skyball';
 
 export type TeamId = 'cyan' | 'orange';
 
+export type SkyballDurationMin = 5 | 7;
+
 export type ConnectionQuality = 'excellent' | 'good' | 'fair' | 'poor' | 'offline';
 
-export type PowerUpType = 'shockwave' | 'super_boost' | 'shield' | 'heavy_armor' | 'anchor';
+export type PowerUpType =
+  | 'shockwave'
+  | 'super_boost'
+  | 'shield'
+  | 'heavy_armor'
+  | 'anchor'
+  | 'repair';
+
+export type ArenaEventType = 'jump_pads' | 'speed_rings' | 'bumper_pillars' | 'mega_drop';
+
+export interface ActiveArenaEvent {
+  id: string;
+  type: ArenaEventType;
+  startedAtEpoch: number;
+  expiresAtEpoch: number;
+  spots: Array<{ x: number; z: number }>;
+}
 
 export type MapId =
   | 'sunset_skycore'
@@ -22,7 +40,7 @@ export type CraftStyle =
   | 'magma_drifter'
   | 'sky_chariot';
 
-export type TilePhase = 'intact' | 'warning' | 'falling' | 'gone';
+export type TilePhase = 'intact' | 'cracked' | 'shaking' | 'falling' | 'gone';
 
 export type QualityTier = 'low' | 'medium' | 'high';
 
@@ -56,6 +74,9 @@ export interface CraftKinematics {
   heavyArmorUntil: number;
   anchorUntil: number;
   recoveryCooldownUntil: number;
+  flipDashUntil: number; // active Quick Flip / Power-Strike window
+  flipCooldownUntil: number;
+  speedRingUntil: number; // temporary hyper speed from Speed Ring arena event
   heldPowerUp: PowerUpType | null;
   alive: boolean;
   lastHitBy: string | null;
@@ -80,7 +101,22 @@ export interface GoalBannerInfo {
   scorerName: string;
   scorerColor: string;
   isOwnGoal: boolean;
+  callout?: string; // e.g. "TOP CORNER!", "POWER STRIKE!"
   expiresAtEpoch: number;
+}
+
+export interface ActionCallout {
+  id: string;
+  title: string;
+  subtitle?: string;
+  color: string;
+  expiresAtEpoch: number;
+}
+
+export interface BallIndicatorState {
+  visible: boolean;
+  angleRad: number; // screen angle pointing toward off-screen ball
+  distance: number;
 }
 
 export interface PowerUpOrb {
@@ -111,31 +147,43 @@ export interface ScoreRow {
   isBot?: boolean;
   team?: TeamId;
   placement: number; // 1 = winner
-  knockouts: number; // KOs in SKYCRASH, or Goals in SKYBALL
+  knockouts: number; // KOs in SKYCRASH, Goals in SKYBALL
+  saves: number; // Goal saves in SKYBALL
+  survivalSec: number; // Survival duration in SKYCRASH
   totalWins: number;
   alive: boolean;
+}
+
+export interface MvpHighlight {
+  label: string;
+  playerName: string;
+  playerColor: string;
+  statText: string;
 }
 
 export interface HudSnapshot {
   gameMode: GameMode;
   phase: MatchPhase;
   countdownValue: number; // 3, 2, 1, 0 (GO)
-  isKickoffCountdown: boolean; // true during SKYBALL post-goal kickoff countdown
+  isKickoffCountdown: boolean;
   mapId: MapId;
   mapName: string;
   mapSubtitle: string;
   mapBadgeColor: string;
   vehicleLabel: string;
   stamina: number;
-  damage: number; // local player's Smash damage %
+  damage: number; // Smash knockback %
+  stability: number; // 0..100 hull stability meter (100 at 0% damage)
   boosting: boolean;
   heldPowerUp: PowerUpType | null;
-  superBoostRemaining: number; // seconds
-  shieldRemaining: number; // seconds
-  heavyArmorRemaining: number; // seconds
-  anchorRemaining: number; // seconds
+  superBoostRemaining: number;
+  shieldRemaining: number;
+  heavyArmorRemaining: number;
+  anchorRemaining: number;
   recoveryReady: boolean;
-  recoveryCooldownRemaining: number; // seconds
+  recoveryCooldownRemaining: number;
+  flipReady: boolean;
+  flipCooldownRemaining: number;
   aliveCount: number;
   totalCount: number;
   localAlive: boolean;
@@ -144,17 +192,24 @@ export interface HudSnapshot {
   spectatingName: string | null;
   spectatingColor: string | null;
   spectatingDamage: number;
+  spectatingStability: number;
+  spectatingKnockouts: number;
   shrinkWarningText: string | null;
   shrinkPhaseLabel: string;
+  activeArenaEventLabel: string | null;
+  activeArenaEventColor: string | null;
   currentRingRadius: number;
   killFeed: EliminationEvent[];
   elapsedSeconds: number;
   // SKYBALL state
   skyballScoreCyan: number;
   skyballScoreOrange: number;
-  skyballTimeRemaining: number; // seconds (0..180)
+  skyballTimeRemaining: number;
   skyballOvertime: boolean;
+  ballCamEnabled: boolean;
+  ballIndicator: BallIndicatorState;
   goalBanner: GoalBannerInfo | null;
+  actionCallout: ActionCallout | null;
   winningTeam: TeamId | null;
   // Perf & victory
   fps: number;
@@ -162,4 +217,5 @@ export interface HudSnapshot {
   winnerName: string | null;
   winnerColor: string | null;
   scoreboard: ScoreRow[];
+  mvpHighlights: MvpHighlight[];
 }

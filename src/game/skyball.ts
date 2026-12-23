@@ -6,6 +6,10 @@ import {
   BOOST_ACCEL_BONUS,
   CRAFT_HOVER_HEIGHT,
   CRAFT_RADIUS,
+  FLIP_DASH_COOLDOWN_MS,
+  FLIP_DASH_DURATION_MS,
+  FLIP_DASH_IMPULSE,
+  FLIP_DASH_STAMINA_COST,
   GRAVITY,
   LATERAL_GRIP,
   LINEAR_DRAG,
@@ -14,7 +18,7 @@ import {
   MAX_SPEED_SUPER_BOOST,
   SKYBALL_BALL_RADIUS,
   SKYBALL_CEILING_Y,
-  SKYBALL_CORNER_CHAMFER,
+  SKYBALL_CORNER_RADIUS,
   SKYBALL_GOAL_DEPTH,
   SKYBALL_GOAL_HALF_W,
   SKYBALL_GOAL_HEIGHT,
@@ -26,17 +30,24 @@ import {
   TURN_SPEED,
 } from './constants';
 import type { InputState } from './input';
-import { isHeavyArmorActive, isShieldActive, isSuperBoostActive } from './physics';
+import {
+  isFlipDashActive,
+  isFlipReady,
+  isHeavyArmorActive,
+  isShieldActive,
+  isSuperBoostActive,
+} from './physics';
+import { SKYBALL_BOOST_PADS } from './stadium';
 import { getContactShadowTexture } from './textures';
 
-const BALL_GRAVITY = 26.5;
-const BALL_FLOOR_RESTITUTION = 0.76;
-const BALL_WALL_RESTITUTION = 0.84;
-const BALL_MAX_SPEED = 52.0;
-const SQRT1_2 = Math.SQRT1_2;
+const BALL_GRAVITY = 25.5;
+const BALL_FLOOR_RESTITUTION = 0.78;
+const BALL_WALL_RESTITUTION = 0.86;
+const BALL_MAX_SPEED = 62.0;
 
-// 45-degree chamfer corner cutoff constant: |x| + |z| <= HALF_W + HALF_L - CHAMFER
-const CORNER_LIMIT = SKYBALL_HALF_W + SKYBALL_HALF_L - SKYBALL_CORNER_CHAMFER;
+// Inner rectangle bounds before the 4 smooth quarter-circle corner arcs begin
+const CORNER_INNER_X = SKYBALL_HALF_W - SKYBALL_CORNER_RADIUS;
+const CORNER_INNER_Z = SKYBALL_HALF_L - SKYBALL_CORNER_RADIUS;
 
 export function createInitialBall(): BallState {
   return {
@@ -59,11 +70,9 @@ function createEnergyBallTexture(): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  // Brushed titanium-white hex soccer shell
   ctx.fillStyle = '#dce7f5';
   ctx.fillRect(0, 0, 512, 256);
 
-  // Dark metallic geometric panels
   ctx.fillStyle = '#1b2436';
   const cols = 8;
   const rows = 4;
@@ -89,7 +98,6 @@ function createEnergyBallTexture(): THREE.CanvasTexture {
     }
   }
 
-  // Luminous energy seam stripes
   ctx.strokeStyle = '#6cf0ff';
   ctx.lineWidth = 4;
   ctx.beginPath();
@@ -141,7 +149,7 @@ export class SkyballVisual {
       new THREE.MeshStandardMaterial({
         map: this.ballTex,
         emissive: new THREE.Color('#38e8ff'),
-        emissiveIntensity: 0.42,
+        emissiveIntensity: 0.45,
         roughness: 0.22,
         metalness: 0.55,
       })
@@ -150,7 +158,6 @@ export class SkyballVisual {
     this.ballMesh.castShadow = true;
     this.group.add(this.ballMesh);
 
-    // Dual pulsing equatorial energy bands
     this.ringMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: '#ffffff',
@@ -158,13 +165,12 @@ export class SkyballVisual {
         opacity: 0.82,
       })
     );
-    const ringGeo = this.trackGeo(new THREE.TorusGeometry(SKYBALL_BALL_RADIUS * 1.07, 0.085, 8, 36));
+    const ringGeo = this.trackGeo(new THREE.TorusGeometry(SKYBALL_BALL_RADIUS * 1.07, 0.095, 8, 36));
     this.glowRingA = new THREE.Mesh(ringGeo, this.ringMat);
     this.glowRingB = new THREE.Mesh(ringGeo, this.ringMat);
     this.glowRingB.rotation.x = Math.PI / 2;
     this.group.add(this.glowRingA, this.glowRingB);
 
-    // Ground contact shadow (placed in scene space at y=0.04 so it stays under aerial balls)
     this.shadowMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         map: getContactShadowTexture(),
@@ -173,12 +179,13 @@ export class SkyballVisual {
         depthWrite: false,
       })
     );
-    const shadowGeo = this.trackGeo(new THREE.PlaneGeometry(SKYBALL_BALL_RADIUS * 2.8, SKYBALL_BALL_RADIUS * 2.8));
+    const shadowGeo = this.trackGeo(
+      new THREE.PlaneGeometry(SKYBALL_BALL_RADIUS * 2.8, SKYBALL_BALL_RADIUS * 2.8)
+    );
     shadowGeo.rotateX(-Math.PI / 2);
     this.shadowMesh = new THREE.Mesh(shadowGeo, this.shadowMat);
     this.shadowMesh.position.y = 0.04;
 
-    // Ground circle target beacon for reading high lobs effortlessly
     this.beaconMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: '#ffffff',
@@ -189,13 +196,12 @@ export class SkyballVisual {
       })
     );
     const beaconGeo = this.trackGeo(
-      new THREE.RingGeometry(SKYBALL_BALL_RADIUS * 0.82, SKYBALL_BALL_RADIUS * 1.04, 28)
+      new THREE.RingGeometry(SKYBALL_BALL_RADIUS * 0.82, SKYBALL_BALL_RADIUS * 1.06, 28)
     );
     beaconGeo.rotateX(-Math.PI / 2);
     this.groundBeacon = new THREE.Mesh(beaconGeo, this.beaconMat);
     this.groundBeacon.position.y = 0.06;
 
-    // Attach shadow & beacon to group but offset Y relative to ball Y in update()
     this.group.add(this.shadowMesh, this.groundBeacon);
     this.group.visible = false;
     scene.add(this.group);
@@ -219,11 +225,9 @@ export class SkyballVisual {
     if (!this.group.visible) return;
     this.group.position.set(ball.x, ball.y, ball.z);
 
-    // Visual rolling rotation driven by spin & linear travel
     this.ballMesh.rotation.x += ball.spinX * dt;
     this.ballMesh.rotation.z += ball.spinZ * dt;
 
-    // Dynamic team-colored energy aura
     const tint =
       ball.lastTouchTeam === 'cyan'
         ? TEAM_COLORS.cyan.hex
@@ -235,24 +239,23 @@ export class SkyballVisual {
     this.shellMat.emissive.set(tint);
 
     const speed = Math.hypot(ball.vx, ball.vy, ball.vz);
-    this.shellMat.emissiveIntensity = 0.35 + Math.min(0.95, speed / 34);
+    this.shellMat.emissiveIntensity = 0.35 + Math.min(1.05, speed / 34);
 
     this.glowRingA.rotation.y = elapsedSec * 2.1;
     this.glowRingA.rotation.x = Math.sin(elapsedSec * 1.5) * 0.4;
     this.glowRingB.rotation.z = -elapsedSec * 1.8;
 
-    // Ground shadow & altitude target ring stay flush with y=0.05
     const heightAboveFloor = Math.max(0, ball.y - SKYBALL_BALL_RADIUS);
     this.shadowMesh.position.y = 0.04 - ball.y;
     this.groundBeacon.position.y = 0.06 - ball.y;
 
-    const shadowScale = Math.max(0.42, 1.05 - heightAboveFloor * 0.04);
+    const shadowScale = Math.max(0.4, 1.05 - heightAboveFloor * 0.035);
     this.shadowMesh.scale.setScalar(shadowScale);
-    this.shadowMat.opacity = Math.max(0.18, 0.68 - heightAboveFloor * 0.035);
+    this.shadowMat.opacity = Math.max(0.18, 0.68 - heightAboveFloor * 0.03);
 
-    const beaconScale = 1 + Math.min(0.65, heightAboveFloor * 0.055);
+    const beaconScale = 1 + Math.min(0.75, heightAboveFloor * 0.05);
     this.groundBeacon.scale.setScalar(beaconScale);
-    this.beaconMat.opacity = Math.min(0.8, 0.25 + heightAboveFloor * 0.06);
+    this.beaconMat.opacity = Math.min(0.85, 0.28 + heightAboveFloor * 0.055);
   }
 
   public dispose(): void {
@@ -265,25 +268,69 @@ export class SkyballVisual {
   }
 }
 
+/**
+ * Smooth quarter-circle corner collision so the ball and crafts curve effortlessly
+ * around corners toward the goal instead of getting stuck in flat 90-degree corners.
+ */
+function resolveCircularCorner(
+  obj: { x: number; y: number; z: number; vx: number; vy: number; vz: number },
+  radius: number,
+  restitution: number,
+  allowBankLift: boolean
+): boolean {
+  const absX = Math.abs(obj.x);
+  const absZ = Math.abs(obj.z);
+  if (absX <= CORNER_INNER_X || absZ <= CORNER_INNER_Z) return false;
+
+  const sx = obj.x >= 0 ? 1 : -1;
+  const sz = obj.z >= 0 ? 1 : -1;
+  const cx = sx * CORNER_INNER_X;
+  const cz = sz * CORNER_INNER_Z;
+
+  const dx = obj.x - cx;
+  const dz = obj.z - cz;
+  const dist = Math.hypot(dx, dz) || 0.0001;
+  const maxR = SKYBALL_CORNER_RADIUS - radius;
+
+  if (dist <= maxR) return false;
+
+  // Inward radial unit normal pointing back toward corner arc center
+  const nx = -dx / dist;
+  const nz = -dz / dist;
+  obj.x = cx + (dx / dist) * maxR;
+  obj.z = cz + (dz / dist) * maxR;
+
+  const vn = obj.vx * nx + obj.vz * nz;
+  if (vn < 0) {
+    // Reflect normal component while preserving 100% of tangential speed so the ball rolls smoothly along the curve!
+    obj.vx -= (1 + restitution) * vn * nx;
+    obj.vz -= (1 + restitution) * vn * nz;
+    if (allowBankLift && obj.y < radius + 3.0 && -vn > 8) {
+      obj.vy = Math.max(obj.vy, Math.min(7.5, -vn * 0.22));
+    }
+    return -vn > 14;
+  }
+  return false;
+}
+
 export interface BallStepResult {
-  scoredBy: TeamId | null; // 'orange' if ball entered Cyan's -Z goal; 'cyan' if entered Orange's +Z goal
+  scoredBy: TeamId | null;
   bouncedHard: boolean;
+  isTopCorner: boolean;
 }
 
 /**
- * Steps arcade soccer ball physics with gravity, floor bounce, chamfered corners,
- * glowing wall reflections, goal pockets, and goal-line crossing detection.
+ * Steps arcade soccer ball physics on the 1.5x stadium with smooth circular corners,
+ * banked lower wall ramps, ceiling, goal pockets, and top-corner detection.
  */
 export function stepBallPhysics(ball: BallState, dt: number): BallStepResult {
   let bouncedHard = false;
 
-  // Gravity & gentle air drag
   ball.vy -= BALL_GRAVITY * dt;
-  const airDrag = Math.exp(-0.22 * dt);
+  const airDrag = Math.exp(-0.18 * dt);
   ball.vx *= airDrag;
   ball.vz *= airDrag;
 
-  // Cap max ball speed for fair readability
   const speed = Math.hypot(ball.vx, ball.vy, ball.vz);
   if (speed > BALL_MAX_SPEED) {
     const s = BALL_MAX_SPEED / speed;
@@ -300,13 +347,13 @@ export function stepBallPhysics(ball: BallState, dt: number): BallStepResult {
   const minY = SKYBALL_BALL_RADIUS;
   if (ball.y < minY) {
     ball.y = minY;
-    if (ball.vy < -3.2) {
+    if (ball.vy < -3.0) {
       ball.vy = -ball.vy * BALL_FLOOR_RESTITUTION;
-      if (ball.vy > 9) bouncedHard = true;
+      if (ball.vy > 10) bouncedHard = true;
     } else {
       ball.vy = 0;
     }
-    const floorDrag = Math.exp(-0.48 * dt);
+    const floorDrag = Math.exp(-0.4 * dt);
     ball.vx *= floorDrag;
     ball.vz *= floorDrag;
   }
@@ -318,48 +365,41 @@ export function stepBallPhysics(ball: BallState, dt: number): BallStepResult {
     if (ball.vy > 0) ball.vy = -ball.vy * 0.72;
   }
 
-  // Side walls (+/- X)
+  // Smooth curved corners first
+  if (resolveCircularCorner(ball, SKYBALL_BALL_RADIUS, BALL_WALL_RESTITUTION, true)) {
+    bouncedHard = true;
+  }
+
+  // Side walls (+/- X) with subtle banked-ramp upward lift on fast low hits
   const maxX = SKYBALL_HALF_W - SKYBALL_BALL_RADIUS;
   if (ball.x > maxX) {
     ball.x = maxX;
     if (ball.vx > 0) {
       if (ball.vx > 14) bouncedHard = true;
+      if (ball.y < SKYBALL_BALL_RADIUS + 2.8 && ball.vx > 10) {
+        ball.vy = Math.max(ball.vy, Math.min(6.5, ball.vx * 0.2));
+      }
       ball.vx = -ball.vx * BALL_WALL_RESTITUTION;
     }
   } else if (ball.x < -maxX) {
     ball.x = -maxX;
     if (ball.vx < 0) {
       if (-ball.vx > 14) bouncedHard = true;
+      if (ball.y < SKYBALL_BALL_RADIUS + 2.8 && -ball.vx > 10) {
+        ball.vy = Math.max(ball.vy, Math.min(6.5, -ball.vx * 0.2));
+      }
       ball.vx = -ball.vx * BALL_WALL_RESTITUTION;
     }
   }
 
-  // 45-degree chamfered corner walls (|x| + |z| <= CORNER_LIMIT - R*sqrt(2))
-  const cornerMax = CORNER_LIMIT - SKYBALL_BALL_RADIUS * Math.SQRT2;
-  const manhattan = Math.abs(ball.x) + Math.abs(ball.z);
-  if (manhattan > cornerMax) {
-    const sx = ball.x >= 0 ? 1 : -1;
-    const sz = ball.z >= 0 ? 1 : -1;
-    const nx = -sx * SQRT1_2;
-    const nz = -sz * SQRT1_2;
-    const pen = (manhattan - cornerMax) * SQRT1_2;
-    ball.x += nx * pen;
-    ball.z += nz * pen;
-    const vn = ball.vx * nx + ball.vz * nz;
-    if (vn < 0) {
-      if (-vn > 14) bouncedHard = true;
-      ball.vx -= (1 + BALL_WALL_RESTITUTION) * vn * nx;
-      ball.vz -= (1 + BALL_WALL_RESTITUTION) * vn * nz;
-    }
-  }
-
   // End walls (+/- Z) with open goal mouths
-  const inGoalMouthX = Math.abs(ball.x) < SKYBALL_GOAL_HALF_W - SKYBALL_BALL_RADIUS * 0.45;
-  const inGoalMouthY = ball.y < SKYBALL_GOAL_HEIGHT - SKYBALL_BALL_RADIUS * 0.35;
+  const inGoalMouthX = Math.abs(ball.x) < SKYBALL_GOAL_HALF_W - SKYBALL_BALL_RADIUS * 0.4;
+  const inGoalMouthY = ball.y < SKYBALL_GOAL_HEIGHT - SKYBALL_BALL_RADIUS * 0.3;
   const inGoalMouth = inGoalMouthX && inGoalMouthY;
 
   const maxZ = SKYBALL_HALF_L - SKYBALL_BALL_RADIUS;
   let scoredBy: TeamId | null = null;
+  let isTopCorner = false;
 
   if (!inGoalMouth) {
     if (ball.z > maxZ) {
@@ -376,7 +416,6 @@ export function stepBallPhysics(ball: BallState, dt: number): BallStepResult {
       }
     }
   } else {
-    // Inside goal mouth — keep inside side goalposts & back net
     const goalSideMax = SKYBALL_GOAL_HALF_W - SKYBALL_BALL_RADIUS;
     if (Math.abs(ball.z) > SKYBALL_HALF_L - SKYBALL_BALL_RADIUS * 0.5) {
       if (ball.x > goalSideMax) {
@@ -396,24 +435,30 @@ export function stepBallPhysics(ball: BallState, dt: number): BallStepResult {
       ball.vz = Math.abs(ball.vz) * 0.35;
     }
 
-    // Goal-line crossing check!
     if (ball.z > SKYBALL_HALF_L + SKYBALL_BALL_RADIUS * 0.35) {
-      scoredBy = 'cyan'; // Ball entered Orange's (+Z) goal -> Cyan scores!
+      scoredBy = 'cyan';
     } else if (ball.z < -(SKYBALL_HALF_L + SKYBALL_BALL_RADIUS * 0.35)) {
-      scoredBy = 'orange'; // Ball entered Cyan's (-Z) goal -> Orange scores!
+      scoredBy = 'orange';
+    }
+
+    if (scoredBy) {
+      // Top-corner banger detection: high in the net and near either post!
+      isTopCorner =
+        ball.y >= SKYBALL_GOAL_HEIGHT * 0.56 &&
+        Math.abs(ball.x) >= SKYBALL_GOAL_HALF_W * 0.42;
     }
   }
 
-  // Rolling spin derived from ground/air velocity
   ball.spinX = ball.vz / SKYBALL_BALL_RADIUS;
   ball.spinZ = -ball.vx / SKYBALL_BALL_RADIUS;
 
-  return { scoredBy, bouncedHard };
+  return { scoredBy, bouncedHard, isTopCorner };
 }
 
 export interface BallHitResult {
   hit: boolean;
   powerShot: boolean;
+  isPowerStrike: boolean;
   ix: number;
   iy: number;
   iz: number;
@@ -423,7 +468,8 @@ export interface BallHitResult {
 }
 
 /**
- * Resolves hover-craft ramming the energy ball. Boosting triggers a blazing Power Shot!
+ * Resolves hover-craft ramming the energy ball.
+ * Quick-Flip Dash delivers a blazing POWER STRIKE rocket shot!
  */
 export function resolveCraftBallCollision(
   craft: CraftKinematics,
@@ -433,13 +479,23 @@ export function resolveCraftBallCollision(
   applyToBall = true
 ): BallHitResult {
   const dx = ball.x - craft.x;
-  const dy = ball.y - (craft.y + 0.35);
+  const dy = ball.y - (craft.y + 0.4);
   const dz = ball.z - craft.z;
   const distSq = dx * dx + dy * dy + dz * dz;
   const minDist = CRAFT_RADIUS + SKYBALL_BALL_RADIUS;
 
   if (distSq >= minDist * minDist) {
-    return { hit: false, powerShot: false, ix: 0, iy: 0, iz: 0, hitX: 0, hitY: 0, hitZ: 0 };
+    return {
+      hit: false,
+      powerShot: false,
+      isPowerStrike: false,
+      ix: 0,
+      iy: 0,
+      iz: 0,
+      hitX: 0,
+      hitY: 0,
+      hitZ: 0,
+    };
   }
 
   const dist = Math.sqrt(distSq) || 0.001;
@@ -451,21 +507,28 @@ export function resolveCraftBallCollision(
 
   const superBoost = isSuperBoostActive(craft, nowMs);
   const heavyArmor = isHeavyArmorActive(craft, nowMs);
+  const isFlip = isFlipDashActive(craft, nowMs);
   const craftSpeed = Math.hypot(craft.vx, craft.vz);
-  const powerShot = craft.boosting || superBoost || craftSpeed > 20;
+  const powerShot = isFlip || craft.boosting || superBoost || craftSpeed > 22;
 
-  // Blend craft's facing nose with impact normal so shots aim naturally where you steer!
   const fx = -Math.sin(craft.yaw);
   const fz = -Math.cos(craft.yaw);
-  const dirX = hnx * 0.65 + fx * 0.35;
-  const dirZ = hnz * 0.65 + fz * 0.35;
+  const dirX = hnx * 0.62 + fx * 0.38;
+  const dirZ = hnz * 0.62 + fz * 0.38;
   const dirLen = Math.hypot(dirX, dirZ) || 1;
   const sx = dirX / dirLen;
   const sz = dirZ / dirLen;
 
-  const mult = (superBoost ? 1.42 : craft.boosting ? 1.24 : 1.0) * (heavyArmor ? 1.15 : 1.0);
-  const shotSpeed = Math.min(BALL_MAX_SPEED, (11.5 + craftSpeed * 1.12) * mult);
-  const liftY = powerShot ? Math.min(13.5, 5.2 + craftSpeed * 0.28) : 2.6 + craftSpeed * 0.12;
+  const mult =
+    (isFlip ? 1.38 : 1.0) *
+    (superBoost ? 1.36 : craft.boosting ? 1.22 : 1.0) *
+    (heavyArmor ? 1.14 : 1.0);
+  const shotSpeed = Math.min(BALL_MAX_SPEED, (13.0 + craftSpeed * 1.18) * mult);
+  const liftY = isFlip
+    ? Math.min(16.8, 7.6 + craftSpeed * 0.32)
+    : powerShot
+      ? Math.min(14.5, 5.5 + craftSpeed * 0.28)
+      : 2.8 + craftSpeed * 0.12;
 
   if (applyToBall) {
     const overlap = minDist - dist;
@@ -473,23 +536,23 @@ export function resolveCraftBallCollision(
     ball.z += hnz * overlap * 0.95;
     ball.vx = sx * shotSpeed;
     ball.vz = sz * shotSpeed;
-    ball.vy = Math.max(ball.vy * 0.4, liftY);
+    ball.vy = Math.max(ball.vy * 0.42, liftY);
     ball.lastTouchId = craft.id;
     ball.lastTouchTeam = craftTeam;
   }
 
-  // Slight tactile recoil on craft so hitting the ball feels weighty
-  craft.vx -= hnx * 1.8;
-  craft.vz -= hnz * 1.8;
+  craft.vx -= hnx * 1.6;
+  craft.vz -= hnz * 1.6;
 
   return {
     hit: true,
     powerShot,
+    isPowerStrike: isFlip,
     ix: sx * shotSpeed,
     iy: liftY,
     iz: sz * shotSpeed,
     hitX: (craft.x + ball.x) * 0.5,
-    hitY: Math.max(0.9, (craft.y + ball.y) * 0.5),
+    hitY: Math.max(0.95, (craft.y + ball.y) * 0.5),
     hitZ: (craft.z + ball.z) * 0.5,
   };
 }
@@ -510,19 +573,23 @@ export function applyShockwaveToBall(
   const dist = Math.hypot(dx, dz);
   if (dist > radius || dist < 0.001) return false;
 
-  const falloff = 1 - (dist / radius) * 0.45;
-  const force = 42 * falloff;
+  const falloff = 1 - (dist / radius) * 0.4;
+  const force = 48 * falloff;
   ball.vx += (dx / dist) * force;
   ball.vz += (dz / dist) * force;
-  ball.vy = Math.max(ball.vy, 13.0 * falloff);
+  ball.vy = Math.max(ball.vy, 14.5 * falloff);
   ball.lastTouchId = strikerId;
   ball.lastTouchTeam = strikerTeam;
   return true;
 }
 
+export interface StepSkyballCraftResult {
+  flipTriggered: boolean;
+}
+
 /**
- * Steps hover-craft kinematics inside the walled SKYBALL floating stadium.
- * Crafts stay airborne/grounded inside the barriers with snappy boost regen and never fall off.
+ * Steps hover-craft kinematics inside the 1.5x curved-corner SKYBALL stadium.
+ * Supports Quick-Flip / Power-Strike Dash (double-tap Boost, Q/F, or Shift when no orb held).
  */
 export function stepSkyballCraft(
   craft: CraftKinematics,
@@ -530,7 +597,7 @@ export function stepSkyballCraft(
   dt: number,
   nowMs: number,
   allowControls: boolean
-): void {
+): StepSkyballCraftResult {
   const superBoost = isSuperBoostActive(craft, nowMs);
   const inKnockback = nowMs < craft.knockbackUntil;
 
@@ -546,13 +613,28 @@ export function stepSkyballCraft(
     turnInput = Math.max(-1, Math.min(1, turnInput));
   }
 
-  const turnScale = inKnockback ? 0.65 : 1.05;
+  const turnScale = inKnockback ? 0.65 : 1.08;
   craft.yaw += turnInput * TURN_SPEED * turnScale * dt;
 
   const fx = -Math.sin(craft.yaw);
   const fz = -Math.cos(craft.yaw);
   const rx = Math.cos(craft.yaw);
   const rz = -Math.sin(craft.yaw);
+
+  // Quick Flip / Power-Strike Dash!
+  let flipTriggered = false;
+  if (allowControls && input.quickFlip && isFlipReady(craft, nowMs)) {
+    craft.flipDashUntil = nowMs + FLIP_DASH_DURATION_MS;
+    craft.flipCooldownUntil = nowMs + FLIP_DASH_COOLDOWN_MS;
+    craft.stamina = Math.max(0, craft.stamina - FLIP_DASH_STAMINA_COST);
+    craft.vx += fx * FLIP_DASH_IMPULSE;
+    craft.vz += fz * FLIP_DASH_IMPULSE;
+    craft.vy = Math.max(craft.vy, 6.4);
+    craft.knockbackUntil = 0;
+    flipTriggered = true;
+  }
+
+  const flipping = isFlipDashActive(craft, nowMs);
 
   const wantsBoost = allowControls && (input.boost || (superBoost && !input.backward));
   let boostingNow = false;
@@ -563,19 +645,21 @@ export function stepSkyballCraft(
     else if (!craft.boosting && craft.stamina >= STAMINA_MIN_TO_BOOST) boostingNow = true;
   }
 
-  craft.boosting = boostingNow;
+  craft.boosting = boostingNow || flipping;
   if (boostingNow && !superBoost) {
-    craft.stamina = Math.max(0, craft.stamina - STAMINA_DRAIN_PER_SEC * 0.9 * dt);
+    craft.stamina = Math.max(0, craft.stamina - STAMINA_DRAIN_PER_SEC * 0.85 * dt);
   } else if (!superBoost) {
-    // Faster boost regeneration in SKYBALL for exciting end-to-end rushes!
-    craft.stamina = Math.min(100, craft.stamina + 36 * dt);
+    // Passive regen + boost pads keep flow electric on the 1.5x stadium
+    craft.stamina = Math.min(100, craft.stamina + 26 * dt);
   }
 
   let thrust = 0;
   if (allowControls) {
     const controlMult = inKnockback ? 0.45 : 1.0;
     if (input.forward || boostingNow) {
-      thrust = (ACCEL_FORWARD + (boostingNow ? BOOST_ACCEL_BONUS : 0) + (superBoost ? 20 : 0)) * controlMult;
+      thrust =
+        (ACCEL_FORWARD * 1.1 + (boostingNow ? BOOST_ACCEL_BONUS * 1.12 : 0) + (superBoost ? 22 : 0)) *
+        controlMult;
     } else if (input.backward) {
       thrust = -ACCEL_REVERSE * controlMult;
     }
@@ -591,18 +675,21 @@ export function stepSkyballCraft(
   } else {
     const vForward = craft.vx * fx + craft.vz * fz;
     const vLateral = craft.vx * rx + craft.vz * rz;
-    const dampedForward = vForward * Math.exp(-LINEAR_DRAG * dt);
+    const dampedForward = vForward * Math.exp(-LINEAR_DRAG * 0.92 * dt);
     const grip = boostingNow ? LATERAL_GRIP * 0.84 : LATERAL_GRIP * 1.05;
     const dampedLateral = vLateral * Math.exp(-grip * dt);
 
     craft.vx = fx * dampedForward + rx * dampedLateral;
     craft.vz = fz * dampedForward + rz * dampedLateral;
 
-    const maxSpeed = superBoost
-      ? MAX_SPEED_SUPER_BOOST
-      : boostingNow
-        ? MAX_SPEED_BOOST + 1.5
-        : MAX_SPEED_NORMAL + 1.5;
+    // Higher top speed tailored for the 1.5x larger stadium
+    const maxSpeed = flipping
+      ? MAX_SPEED_SUPER_BOOST + 4.5
+      : superBoost
+        ? MAX_SPEED_SUPER_BOOST + 3.0
+        : boostingNow
+          ? MAX_SPEED_BOOST + 4.5
+          : MAX_SPEED_NORMAL + 3.2;
     const speed = Math.hypot(craft.vx, craft.vz);
     if (speed > maxSpeed) {
       const targetSpeed = maxSpeed + (speed - maxSpeed) * Math.exp(-4.0 * dt);
@@ -612,7 +699,7 @@ export function stepSkyballCraft(
     }
   }
 
-  // Hover spring
+  // Hover spring & aerial hop arc
   if (craft.vy > 0.05 || craft.y > CRAFT_HOVER_HEIGHT + 0.08) {
     craft.vy -= GRAVITY * dt;
     craft.y += craft.vy * dt;
@@ -628,7 +715,9 @@ export function stepSkyballCraft(
   craft.x += craft.vx * dt;
   craft.z += craft.vz * dt;
 
-  // Contain craft cleanly inside stadium perimeter & chamfered corners
+  // Contain craft cleanly inside smooth curved corners & perimeter walls
+  resolveCircularCorner(craft, CRAFT_RADIUS, 0.45, false);
+
   const maxX = SKYBALL_HALF_W - CRAFT_RADIUS;
   if (craft.x > maxX) {
     craft.x = maxX;
@@ -649,27 +738,19 @@ export function stepSkyballCraft(
     if (craft.vz < 0) craft.vz = -craft.vz * 0.45;
   }
 
-  const cornerMax = CORNER_LIMIT - CRAFT_RADIUS * Math.SQRT2;
-  const manhattan = Math.abs(craft.x) + Math.abs(craft.z);
-  if (manhattan > cornerMax) {
-    const sx = craft.x >= 0 ? 1 : -1;
-    const sz = craft.z >= 0 ? 1 : -1;
-    const nx = -sx * SQRT1_2;
-    const nz = -sz * SQRT1_2;
-    const pen = (manhattan - cornerMax) * SQRT1_2;
-    craft.x += nx * pen;
-    craft.z += nz * pen;
-    const vn = craft.vx * nx + craft.vz * nz;
-    if (vn < 0) {
-      craft.vx -= 1.45 * vn * nx;
-      craft.vz -= 1.45 * vn * nz;
-    }
+  // Dramatic 360-degree front-flip visual during Quick Flip Dash!
+  if (flipping) {
+    const progress = 1 - Math.max(0, (craft.flipDashUntil - nowMs) / FLIP_DASH_DURATION_MS);
+    craft.pitch = -progress * Math.PI * 2;
+    craft.roll += (turnInput * 0.48 - craft.roll) * Math.min(1, 12 * dt);
+  } else {
+    const targetRoll = turnInput * (boostingNow ? 0.42 : 0.28);
+    const targetPitch = boostingNow ? 0.14 : allowControls && input.backward ? -0.1 : 0;
+    craft.roll += (targetRoll - craft.roll) * Math.min(1, 11 * dt);
+    craft.pitch += (targetPitch - craft.pitch) * Math.min(1, 10 * dt);
   }
 
-  const targetRoll = turnInput * (boostingNow ? 0.42 : 0.28);
-  const targetPitch = boostingNow ? 0.14 : allowControls && input.backward ? -0.1 : 0;
-  craft.roll += (targetRoll - craft.roll) * Math.min(1, 11 * dt);
-  craft.pitch += (targetPitch - craft.pitch) * Math.min(1, 10 * dt);
+  return { flipTriggered };
 }
 
 function wrapAngle(a: number): number {
@@ -679,19 +760,21 @@ function wrapAngle(a: number): number {
   return r;
 }
 
+export type SkyballBotRole = 'goalie' | 'midfielder' | 'striker';
+
 /**
- * Smart soccer AI for SKYBALL Solo/Bot mode:
- * - Attacks by approaching BEHIND the ball relative to the enemy goal (avoids own-goals!)
- * - Dedicated goalie/defender shadows between the ball and own goal when defending
- * - Uses Boost for power shots & breakaways, and fires Shockwave near the ball!
+ * 3-Role Smart Soccer AI for the 1.5x SKYBALL Stadium:
+ * - Goalie: guards own crease, tracks shot angles, booms clears away from net
+ * - Midfielder: spreads into wing/support spacing, grabs boost pads, challenges midfield
+ * - Striker: circles behind the ball along goal vector, uses Quick-Flip Power-Strikes!
  */
 export class SkyballBotBrain {
-  private isDefender: boolean;
+  public readonly role: SkyballBotRole;
   private flankBias: number;
 
-  constructor(isDefender: boolean, seed = Math.random()) {
-    this.isDefender = isDefender;
-    this.flankBias = (seed - 0.5) * 6.5;
+  constructor(role: SkyballBotRole, seed = Math.random()) {
+    this.role = role;
+    this.flankBias = (seed - 0.5) * 14.0;
   }
 
   public computeInput(
@@ -699,7 +782,9 @@ export class SkyballBotBrain {
     team: TeamId,
     ball: BallState,
     orbs: PowerUpOrb[],
-    nowMs: number
+    nowMs: number,
+    boostPadRespawns: Record<string, number> = {},
+    nowEpoch = Date.now()
   ): InputState {
     // Cyan defends -Z and attacks +Z; Orange defends +Z and attacks -Z
     const enemyGoalZ = team === 'cyan' ? SKYBALL_HALF_L : -SKYBALL_HALF_L;
@@ -707,56 +792,107 @@ export class SkyballBotBrain {
     const attackDir = team === 'cyan' ? 1 : -1;
 
     // Predict ball slightly ahead
-    const predBallX = Math.max(-SKYBALL_HALF_W + 2, Math.min(SKYBALL_HALF_W - 2, ball.x + ball.vx * 0.26));
-    const predBallZ = Math.max(-SKYBALL_HALF_L + 2, Math.min(SKYBALL_HALF_L - 2, ball.z + ball.vz * 0.26));
+    const predBallX = Math.max(-SKYBALL_HALF_W + 3, Math.min(SKYBALL_HALF_W - 3, ball.x + ball.vx * 0.28));
+    const predBallZ = Math.max(-SKYBALL_HALF_L + 3, Math.min(SKYBALL_HALF_L - 3, ball.z + ball.vz * 0.28));
 
     const distToBall = Math.hypot(predBallX - bot.x, predBallZ - bot.z);
+    const distBallToOwnGoal = Math.hypot(predBallX, predBallZ - ownGoalZ);
     const ballInOwnHalf = team === 'cyan' ? predBallZ < 4 : predBallZ > -4;
 
     let targetX = predBallX;
     let targetZ = predBallZ;
     let wantBoost = false;
+    let wantQuickFlip = false;
     let usePowerUp = false;
 
-    if (this.isDefender && !ballInOwnHalf && distToBall > 14) {
-      // Hold midfield / sweeper line ready to intercept counter-attacks
-      targetX = predBallX * 0.45 + this.flankBias * 0.35;
-      targetZ = ownGoalZ * 0.52;
-    } else if (this.isDefender && ballInOwnHalf && distToBall > 9) {
-      // Position cleanly between ball and own goal to clear it forward
-      targetX = predBallX * 0.72;
-      targetZ = predBallZ - attackDir * 5.2;
-    } else {
-      // Striker / Active challenger: get behind the ball relative to enemy goal!
+    // Helper: pick nearest available boost pad when stamina is low & not urgently contesting ball
+    const findNearbyBoostPad = (maxDist: number): { x: number; z: number } | null => {
+      let best: { x: number; z: number } | null = null;
+      let bestScore = maxDist;
+      for (const pad of SKYBALL_BOOST_PADS) {
+        if ((boostPadRespawns[pad.id] ?? 0) > nowEpoch) continue;
+        const d = Math.hypot(pad.x - bot.x, pad.z - bot.z);
+        const weighted = pad.isBig ? d * 0.72 : d;
+        if (weighted < bestScore) {
+          bestScore = weighted;
+          best = pad;
+        }
+      }
+      return best;
+    };
+
+    const attackBallBehind = () => {
       const toGoalX = 0 - predBallX;
       const toGoalZ = enemyGoalZ - predBallZ;
       const toGoalLen = Math.hypot(toGoalX, toGoalZ) || 1;
       const gx = toGoalX / toGoalLen;
       const gz = toGoalZ / toGoalLen;
 
-      // Are we on the wrong side (between ball and enemy goal)? Swing around it!
-      const wrongSide = (bot.z - predBallZ) * attackDir > 1.2;
+      const wrongSide = (bot.z - predBallZ) * attackDir > 1.6;
       if (wrongSide) {
         const sideSign = bot.x >= predBallX ? 1 : -1;
-        targetX = Math.max(-SKYBALL_HALF_W + 3, Math.min(SKYBALL_HALF_W - 3, predBallX + sideSign * 5.8));
-        targetZ = predBallZ - attackDir * 5.5;
-      } else if (distToBall > 6.5) {
-        // Aim at a strike point right behind the ball along the goal vector
-        targetX = predBallX - gx * 3.4;
-        targetZ = predBallZ - gz * 3.4;
+        targetX = Math.max(-SKYBALL_HALF_W + 4, Math.min(SKYBALL_HALF_W - 4, predBallX + sideSign * 7.5));
+        targetZ = predBallZ - attackDir * 7.5;
+      } else if (distToBall > 8.5) {
+        targetX = predBallX - gx * 4.5;
+        targetZ = predBallZ - gz * 4.5;
       } else {
-        // Drive straight through the ball into the enemy net!
-        targetX = predBallX + gx * 0.8;
-        targetZ = predBallZ + gz * 0.8;
+        targetX = predBallX + gx * 1.1;
+        targetZ = predBallZ + gz * 1.1;
       }
+    };
 
-      // Grab a nearby power-up if close and not urgently contesting the ball
-      if (!bot.heldPowerUp && distToBall > 12 && orbs.length > 0) {
-        for (const orb of orbs) {
-          if (Math.hypot(orb.x - bot.x, orb.z - bot.z) < 9.5) {
-            targetX = orb.x;
-            targetZ = orb.z;
-            break;
+    if (this.role === 'goalie') {
+      if (distBallToOwnGoal < 26 || (ballInOwnHalf && distToBall < 14)) {
+        // Emergency clear away from own goal!
+        const wrongSide = (bot.z - predBallZ) * attackDir > 1.2;
+        if (wrongSide) {
+          targetX = predBallX + (bot.x >= predBallX ? 6.5 : -6.5);
+          targetZ = ownGoalZ + attackDir * 5.0;
+        } else {
+          // Clear angled toward sideline / upfield
+          const clearX = predBallX >= 0 ? Math.min(22, predBallX + 8) : Math.max(-22, predBallX - 8);
+          targetX = predBallX * 0.75 + clearX * 0.25;
+          targetZ = predBallZ;
+        }
+      } else {
+        // Shadow across the goal mouth ready for incoming shots
+        targetX = Math.max(-SKYBALL_GOAL_HALF_W * 0.78, Math.min(SKYBALL_GOAL_HALF_W * 0.78, predBallX * 0.55));
+        targetZ = ownGoalZ + attackDir * 8.5;
+      }
+    } else if (this.role === 'midfielder') {
+      if (distToBall < 18 || (ballInOwnHalf && distToBall < 24)) {
+        attackBallBehind();
+      } else {
+        // Hold tactical midfield support & grab boost pads when low
+        const pad = bot.stamina < 52 ? findNearbyBoostPad(20) : null;
+        if (pad) {
+          targetX = pad.x;
+          targetZ = pad.z;
+        } else {
+          const desiredZ = predBallZ - attackDir * 19;
+          targetZ = Math.max(-SKYBALL_HALF_L * 0.62, Math.min(SKYBALL_HALF_L * 0.62, desiredZ));
+          targetX = Math.max(
+            -SKYBALL_HALF_W + 7,
+            Math.min(SKYBALL_HALF_W - 7, -predBallX * 0.35 + this.flankBias)
+          );
+        }
+      }
+    } else {
+      // Striker: attack aggressively, grab boost pads if far & depleted
+      const pad = bot.stamina < 38 && distToBall > 22 ? findNearbyBoostPad(18) : null;
+      if (pad) {
+        targetX = pad.x;
+        targetZ = pad.z;
+      } else {
+        attackBallBehind();
+        if (!bot.heldPowerUp && distToBall > 16 && orbs.length > 0) {
+          for (const orb of orbs) {
+            if (Math.hypot(orb.x - bot.x, orb.z - bot.z) < 11.5) {
+              targetX = orb.x;
+              targetZ = orb.z;
+              break;
+            }
           }
         }
       }
@@ -772,28 +908,40 @@ export class SkyballBotBrain {
     const forward = Math.abs(angleDiff) < 1.95;
     const backward = !forward;
 
-    // Power-shot boost when lined up on the ball or sprinting back
-    const linedUp = Math.abs(angleDiff) < 0.32;
-    const wrongSide = (bot.z - predBallZ) * attackDir > 1.5;
-    if (linedUp && !wrongSide && distToBall < 14 && bot.stamina > 25) {
+    const linedUp = Math.abs(angleDiff) < 0.3;
+    const wrongSide = (bot.z - predBallZ) * attackDir > 1.6;
+    if (linedUp && !wrongSide && distToBall < 18 && bot.stamina > 22) {
       wantBoost = true;
-    } else if (linedUp && distToBall > 22 && bot.stamina > 55) {
+    } else if (linedUp && distToBall > 28 && bot.stamina > 52) {
       wantBoost = true;
+    }
+
+    // Use Quick Flip Power-Strike when lined up right behind the ball for booming shots/clears!
+    if (
+      linedUp &&
+      !wrongSide &&
+      distToBall < 8.2 &&
+      distToBall > 2.4 &&
+      isFlipReady(bot, nowMs)
+    ) {
+      wantQuickFlip = true;
     }
 
     // Tactical power-ups in SKYBALL
     if (bot.heldPowerUp) {
-      if (bot.heldPowerUp === 'shockwave' && distToBall < 11.5 && !wrongSide) {
+      if (bot.heldPowerUp === 'shockwave' && distToBall < 13.5 && !wrongSide) {
         usePowerUp = true;
-      } else if (bot.heldPowerUp === 'super_boost' && linedUp && distToBall < 20) {
+      } else if (bot.heldPowerUp === 'super_boost' && linedUp && distToBall < 28) {
         usePowerUp = true;
       } else if (
         (bot.heldPowerUp === 'shield' || bot.heldPowerUp === 'heavy_armor') &&
-        distToBall < 9 &&
+        distToBall < 10 &&
         !isShieldActive(bot, nowMs)
       ) {
         usePowerUp = true;
-      } else if (bot.heldPowerUp === 'anchor' && ballInOwnHalf && distToBall < 10) {
+      } else if (bot.heldPowerUp === 'anchor' && ballInOwnHalf && distToBall < 12) {
+        usePowerUp = true;
+      } else if (bot.heldPowerUp === 'repair' && bot.stamina < 45) {
         usePowerUp = true;
       }
     }
@@ -805,6 +953,7 @@ export class SkyballBotBrain {
       right,
       boost: wantBoost,
       usePowerUp,
+      quickFlip: wantQuickFlip,
     };
   }
 }

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Flame, Magnet, Shield, ShieldPlus, Waves, Zap } from 'lucide-react';
+import { Flame, HeartPulse, Magnet, Shield, ShieldPlus, Waves, Zap } from 'lucide-react';
 import { POWERUP_META } from '../game/constants';
 import type { HudSnapshot, PowerUpType } from '../types/game';
 
@@ -8,6 +8,7 @@ interface TouchControlsProps {
   onStick: (x: number, y: number) => void;
   onBoost: (active: boolean) => void;
   onPowerUp: () => void;
+  onQuickFlip: () => void;
 }
 
 const STICK_RADIUS = 56; // px the knob can travel from the base center
@@ -17,16 +18,23 @@ function PowerUpIcon({ type, className }: { type: PowerUpType; className?: strin
   if (type === 'super_boost') return <Flame className={className} />;
   if (type === 'heavy_armor') return <ShieldPlus className={className} />;
   if (type === 'anchor') return <Magnet className={className} />;
+  if (type === 'repair') return <HeartPulse className={className} />;
   return <Shield className={className} />;
 }
 
 /**
  * On-screen controls for phones/tablets:
  *  - Dynamic virtual joystick (left side): push up = accelerate, left/right = steer, down = brake/reverse
- *  - Hold-to-boost button with stamina ring (right side)
- *  - Power-Up button showing the currently held pickup
+ *  - Hold-to-boost button with stamina ring (right side; double-tap to Quick Flip!)
+ *  - Power-Up / Quick-Flip button showing the currently held pickup
  */
-export const TouchControls: React.FC<TouchControlsProps> = ({ hud, onStick, onBoost, onPowerUp }) => {
+export const TouchControls: React.FC<TouchControlsProps> = ({
+  hud,
+  onStick,
+  onBoost,
+  onPowerUp,
+  onQuickFlip,
+}) => {
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const stickPointerRef = useRef<number | null>(null);
   const originRef = useRef({ x: 0, y: 0 });
@@ -80,7 +88,6 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ hud, onStick, onBo
     stickPointerRef.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     const rect = e.currentTarget.getBoundingClientRect();
-    // Keep the base fully inside the zone so the knob never leaves the screen
     const margin = STICK_RADIUS + 12;
     const bx = Math.min(Math.max(e.clientX, rect.left + margin), rect.right - margin);
     const by = Math.min(Math.max(e.clientY, rect.top + margin), rect.bottom - margin);
@@ -103,6 +110,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ hud, onStick, onBo
   };
 
   const heldMeta = hud.heldPowerUp ? POWERUP_META[hud.heldPowerUp] : null;
+  const isSkyball = hud.gameMode === 'skyball';
+  const canFlipTap = isSkyball && !heldMeta && hud.flipReady;
   const stamina = Math.max(0, Math.min(100, hud.stamina));
   const superBoost = hud.superBoostRemaining > 0;
   const noContextMenu = (e: React.SyntheticEvent) => e.preventDefault();
@@ -124,7 +133,6 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ hud, onStick, onBo
         onPointerCancel={handleStickUp}
         onLostPointerCapture={handleStickUp}
       >
-        {/* Idle hint ring */}
         {!stick.active && (
           <div
             className="absolute flex items-center justify-center rounded-full border-2 border-dashed border-white/25 bg-white/5 text-[10px] font-bold tracking-widest text-white/40 uppercase"
@@ -170,23 +178,36 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ hud, onStick, onBo
           bottom: 'max(1.25rem, env(safe-area-inset-bottom))',
         }}
       >
-        {/* Power-Up button */}
+        {/* Power-Up / Quick-Flip button */}
         <button
           type="button"
-          aria-label="Use power-up"
-          disabled={!heldMeta}
+          aria-label={heldMeta ? 'Use power-up' : 'Quick flip'}
+          disabled={!heldMeta && !canFlipTap}
           onPointerDown={(e) => {
             e.preventDefault();
             if (heldMeta) onPowerUp();
+            else if (canFlipTap) onQuickFlip();
           }}
           onContextMenu={noContextMenu}
           className="pointer-events-auto mb-16 flex h-[76px] w-[76px] flex-col items-center justify-center gap-0.5 rounded-full border-2 text-[10px] font-extrabold tracking-wider uppercase backdrop-blur-md transition active:scale-90"
           style={{
             touchAction: 'none',
-            borderColor: heldMeta ? heldMeta.color : 'rgba(255,255,255,0.18)',
-            backgroundColor: heldMeta ? `${heldMeta.color}33` : 'rgba(18,11,40,0.45)',
-            color: heldMeta ? heldMeta.color : 'rgba(255,255,255,0.35)',
-            boxShadow: heldMeta ? `0 0 24px ${heldMeta.color}66` : 'none',
+            borderColor: heldMeta
+              ? heldMeta.color
+              : canFlipTap
+                ? '#fbbf24'
+                : 'rgba(255,255,255,0.18)',
+            backgroundColor: heldMeta
+              ? `${heldMeta.color}33`
+              : canFlipTap
+                ? 'rgba(251,191,36,0.22)'
+                : 'rgba(18,11,40,0.45)',
+            color: heldMeta ? heldMeta.color : canFlipTap ? '#fde68a' : 'rgba(255,255,255,0.35)',
+            boxShadow: heldMeta
+              ? `0 0 24px ${heldMeta.color}66`
+              : canFlipTap
+                ? '0 0 20px rgba(251,191,36,0.45)'
+                : 'none',
           }}
         >
           {hud.heldPowerUp && heldMeta ? (
@@ -194,6 +215,10 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ hud, onStick, onBo
               <PowerUpIcon type={hud.heldPowerUp} className="h-6 w-6" />
               <span className="text-white">{heldMeta.shortLabel}</span>
             </>
+          ) : isSkyball ? (
+            <span className="px-1 text-center leading-tight font-black">
+              {hud.flipReady ? 'FLIP!' : 'FLIP'}
+            </span>
           ) : (
             <span className="px-1 text-center leading-tight">No power</span>
           )}

@@ -177,6 +177,18 @@ export function createPowerUpArtifact(orb: PowerUpOrb): PowerUpArtifactVisual {
     const hex2 = new THREE.Mesh(assets.torusHex, assets.steelMat);
     hex2.rotation.x = Math.PI / 2;
     spinB.add(hex1, hex2);
+  } else if (type === 'repair') {
+    // Glowing emerald Hull Repair Cross inside a spinning golden ring
+    const barV = new THREE.Mesh(assets.anchorBarGeo, crystalMat);
+    barV.scale.set(1.22, 0.94, 1.22);
+    const barH = new THREE.Mesh(assets.anchorBarGeo, crystalMat);
+    barH.rotation.z = Math.PI / 2;
+    barH.scale.set(1.22, 0.94, 1.22);
+    spinA.add(barV, barH);
+
+    const halo = new THREE.Mesh(assets.torusA, assets.goldMat);
+    halo.rotation.x = Math.PI / 3;
+    spinB.add(halo);
   } else {
     // Magnet / Gravity Anchor: Sculpted glowing violet anchor + magnetic vortex halo
     const shaft = new THREE.Mesh(assets.anchorBarGeo, assets.goldMat);

@@ -37,9 +37,9 @@ interface FloatingProp {
   phase: number;
 }
 
-const BAYS = 32;
-// Outer environment ring clears our 7-ring hex arena (R~34.8) with a wide ~20-unit open drop chasm!
-const R_PODIUM = 54.0;
+const BAYS = 36;
+// Outer environment ring clears both our 10-ring SKYCRASH arena (R~48.5) and 1.5x SKYBALL stadium (R~62) with wide dramatic chasm!
+const R_PODIUM = 78.0;
 
 function createRomanArchBayGeometry(
   bayWidth: number,
@@ -135,10 +135,10 @@ export class SkyboxEnvironment {
     const shadowRes = this.lowPower ? 512 : 1024;
     this.sunLight.shadow.mapSize.width = shadowRes;
     this.sunLight.shadow.mapSize.height = shadowRes;
-    this.sunLight.shadow.camera.near = 20;
-    this.sunLight.shadow.camera.far = 165;
-    // Fitted cleanly to the 7-ring arena (R ~ 35)
-    const d = 38;
+    this.sunLight.shadow.camera.near = 18;
+    this.sunLight.shadow.camera.far = 230;
+    // Fitted cleanly to both the 10-ring arena (R~48.5) and 1.5x SKYBALL stadium (R~62)
+    const d = 62;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -148,7 +148,7 @@ export class SkyboxEnvironment {
     scene.add(this.sunLight);
 
     this.rimLight = new THREE.DirectionalLight(0x4c7ec4, 0.45);
-    this.rimLight.position.set(-60, 26, 56);
+    this.rimLight.position.set(-86, 36, 78);
     scene.add(this.rimLight);
 
     this.group.add(this.worldGroup);
@@ -204,7 +204,7 @@ export class SkyboxEnvironment {
     this.clearWorld();
     this.currentMapDef = mapDef;
 
-    this.scene.fog = new THREE.FogExp2(mapDef.fogColor, mapDef.fogDensity);
+    this.scene.fog = new THREE.FogExp2(mapDef.fogColor, mapDef.fogDensity * 0.78);
     this.scene.background = new THREE.Color(mapDef.backgroundColor);
 
     if (this.renderer) {
@@ -222,7 +222,7 @@ export class SkyboxEnvironment {
     this.sunLight.color.setHex(mapDef.sunColor);
     this.baseSunIntensity = mapDef.sunIntensity;
     this.sunLight.intensity = mapDef.sunIntensity;
-    this.sunLight.position.copy(sunDir).multiplyScalar(82);
+    this.sunLight.position.copy(sunDir).multiplyScalar(110);
 
     this.rimLight.color.setHex(mapDef.rimColor);
     this.rimLight.intensity = mapDef.rimIntensity;
@@ -257,7 +257,7 @@ export class SkyboxEnvironment {
     const isArctic = mapDef.id === 'glacier_peaks';
     const isVolcanic = mapDef.id === 'volcanic_forge';
 
-    const skyGeo = this.trackGeo(new THREE.SphereGeometry(310, 28, 18));
+    const skyGeo = this.trackGeo(new THREE.SphereGeometry(420, 28, 18));
     const skyMat = this.trackMat(
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
@@ -529,22 +529,22 @@ export class SkyboxEnvironment {
 
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2;
-      const r = 56 + (i % 2) * 7;
+      const r = 78 + (i % 2) * 9;
       const y = -2 + (i % 3) * 3.5;
 
       dummy.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
       dummy.rotation.set(0, -a + Math.PI / 2, 0);
-      dummy.scale.set(1, 0.85 + (i % 3) * 0.22, 1);
+      dummy.scale.set(1.15, 0.95 + (i % 3) * 0.24, 1.15);
       dummy.updateMatrix();
       pylonInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(Math.cos(a) * (r - 2.2), y + 4, Math.sin(a) * (r - 2.2));
-      dummy.scale.set(1, 1, 1);
+      dummy.position.set(Math.cos(a) * (r - 2.6), y + 4, Math.sin(a) * (r - 2.6));
+      dummy.scale.set(1.1, 1.1, 1.1);
       dummy.updateMatrix();
       finInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(Math.cos(a) * r, y + 18.5, Math.sin(a) * r);
-      dummy.scale.set(0.9, 1.9, 0.9);
+      dummy.position.set(Math.cos(a) * r, y + 20.5, Math.sin(a) * r);
+      dummy.scale.set(1.0, 2.1, 1.0);
       dummy.updateMatrix();
       crystalInst.setMatrixAt(i, dummy.matrix);
     }
@@ -552,22 +552,22 @@ export class SkyboxEnvironment {
 
     // Giant tilted golden orbital sky-rings framing the sunset horizon
     const ring1 = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(62, 0.65, 8, 64)),
+      this.trackGeo(new THREE.TorusGeometry(86, 0.85, 8, 64)),
       goldMat
     );
     ring1.rotation.set(Math.PI / 2 - 0.14, 0, 0.08);
-    ring1.position.y = 14;
+    ring1.position.y = 18;
     this.worldGroup.add(ring1);
-    this.floatingProps.push({ obj: ring1, baseY: 14, bobSpeed: 0.4, bobAmp: 0.7, rotSpeed: 0.03, phase: 0 });
+    this.floatingProps.push({ obj: ring1, baseY: 18, bobSpeed: 0.4, bobAmp: 0.7, rotSpeed: 0.03, phase: 0 });
 
     const ring2 = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(68, 0.42, 8, 64)),
+      this.trackGeo(new THREE.TorusGeometry(94, 0.56, 8, 64)),
       coralGlowMat
     );
     ring2.rotation.set(Math.PI / 2 + 0.18, 0, -0.1);
-    ring2.position.y = 22;
+    ring2.position.y = 28;
     this.worldGroup.add(ring2);
-    this.floatingProps.push({ obj: ring2, baseY: 22, bobSpeed: 0.35, bobAmp: 0.9, rotSpeed: -0.025, phase: 2 });
+    this.floatingProps.push({ obj: ring2, baseY: 28, bobSpeed: 0.35, bobAmp: 0.9, rotSpeed: -0.025, phase: 2 });
   }
 
   // ============================================================================
@@ -607,14 +607,14 @@ export class SkyboxEnvironment {
 
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
-      const r = 58 + (i % 3) * 11;
-      const hScale = 0.65 + ((i * 7) % 5) * 0.22;
+      const r = 80 + (i % 3) * 11;
+      const hScale = 0.72 + ((i * 7) % 5) * 0.24;
       const baseY = -12 + hScale * 14;
       const rotY = -a + Math.PI / 2;
 
       dummy.position.set(Math.cos(a) * r, baseY, Math.sin(a) * r);
       dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(1, hScale, 1);
+      dummy.scale.set(1.15, hScale, 1.15);
       dummy.updateMatrix();
       towerInst.setMatrixAt(i, dummy.matrix);
 
@@ -625,7 +625,7 @@ export class SkyboxEnvironment {
       }
 
       dummy.position.set(Math.cos(a) * r, baseY + 29 * hScale, Math.sin(a) * r);
-      dummy.scale.set(1, 1, 1);
+      dummy.scale.set(1.15, 1, 1.15);
       dummy.updateMatrix();
       capInst.setMatrixAt(i, dummy.matrix);
     }
@@ -633,10 +633,10 @@ export class SkyboxEnvironment {
 
     // Overhead holographic neon rings framing the cyber arena
     for (const [rad, y, mat, spd] of [
-      [56, 16, cyanGlowMat, 0.04],
-      [64, 26, magentaGlowMat, -0.03],
+      [80, 20, cyanGlowMat, 0.04],
+      [90, 32, magentaGlowMat, -0.03],
     ] as const) {
-      const holo = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(rad, 0.32, 6, 48)), mat);
+      const holo = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(rad, 0.42, 6, 48)), mat);
       holo.rotation.x = Math.PI / 2;
       holo.position.y = y;
       this.worldGroup.add(holo);
@@ -687,17 +687,17 @@ export class SkyboxEnvironment {
 
     for (let i = 0; i < 22; i++) {
       const a = (i / 22) * Math.PI * 2;
-      const r = 60 + (i % 3) * 10;
-      const h = 0.72 + ((i * 5) % 4) * 0.24;
+      const r = 82 + (i % 3) * 11;
+      const h = 0.8 + ((i * 5) % 4) * 0.25;
 
       dummy.position.set(Math.cos(a) * r, -4 + h * 8, Math.sin(a) * r);
       dummy.rotation.set((i % 3 - 1) * 0.08, a * 1.7, (i % 2 === 0 ? 1 : -1) * 0.06);
-      dummy.scale.set(0.85 + (i % 3) * 0.25, h, 0.85 + ((i + 1) % 3) * 0.22);
+      dummy.scale.set(0.95 + (i % 3) * 0.26, h, 0.95 + ((i + 1) % 3) * 0.24);
       dummy.updateMatrix();
       peakInst.setMatrixAt(i, dummy.matrix);
 
       dummy.position.set(Math.cos(a + 0.1) * (r - 8), -9 + h * 4, Math.sin(a + 0.1) * (r - 8));
-      dummy.scale.set(0.9, h * 0.8, 0.9);
+      dummy.scale.set(0.95, h * 0.82, 0.95);
       dummy.updateMatrix();
       ridgeInst.setMatrixAt(i, dummy.matrix);
     }
@@ -705,10 +705,10 @@ export class SkyboxEnvironment {
     // 14 floating luminous arctic ice crystals hovering over the crevasse
     for (let i = 0; i < 14; i++) {
       const a = (i / 14) * Math.PI * 2 + 0.2;
-      const r = 49 + (i % 3) * 5;
-      dummy.position.set(Math.cos(a) * r, 3 + (i % 4) * 3.5, Math.sin(a) * r);
+      const r = 72 + (i % 3) * 6;
+      dummy.position.set(Math.cos(a) * r, 4 + (i % 4) * 3.8, Math.sin(a) * r);
       dummy.rotation.set(0.15, a, -0.12);
-      dummy.scale.set(0.75, 2.2 + (i % 2) * 0.6, 0.75);
+      dummy.scale.set(0.85, 2.3 + (i % 2) * 0.6, 0.85);
       dummy.updateMatrix();
       shardInst.setMatrixAt(i, dummy.matrix);
     }
@@ -747,9 +747,9 @@ export class SkyboxEnvironment {
     );
     this.animatedShaders.push(auroraMat);
 
-    const ribbonGeo = this.trackGeo(new THREE.CylinderGeometry(105, 118, 42, 48, 1, true));
+    const ribbonGeo = this.trackGeo(new THREE.CylinderGeometry(132, 148, 52, 48, 1, true));
     const ribbon = new THREE.Mesh(ribbonGeo, auroraMat);
-    ribbon.position.y = 46;
+    ribbon.position.y = 54;
     this.worldGroup.add(ribbon);
   }
 
@@ -789,12 +789,12 @@ export class SkyboxEnvironment {
 
     for (let i = 0; i < 20; i++) {
       const a = (i / 20) * Math.PI * 2;
-      const r = 62 + (i % 3) * 10;
-      const h = 0.78 + ((i * 3) % 4) * 0.22;
+      const r = 84 + (i % 3) * 11;
+      const h = 0.85 + ((i * 3) % 4) * 0.24;
 
       dummy.position.set(Math.cos(a) * r, -2 + h * 7, Math.sin(a) * r);
       dummy.rotation.set(0.08, a, (i % 2 === 0 ? 1 : -1) * 0.12);
-      dummy.scale.set(0.9 + (i % 2) * 0.3, h, 0.9 + (i % 3) * 0.2);
+      dummy.scale.set(1.0 + (i % 2) * 0.32, h, 1.0 + (i % 3) * 0.22);
       dummy.updateMatrix();
       spireInst.setMatrixAt(i, dummy.matrix);
     }
@@ -826,17 +826,17 @@ export class SkyboxEnvironment {
 
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2;
-      const r = 52;
+      const r = 75;
       const bx = Math.cos(a) * r;
       const bz = Math.sin(a) * r;
 
       dummy.position.set(bx, -6.5, bz);
       dummy.rotation.set(0, -a, 0);
-      dummy.scale.set(1, 1, 1);
+      dummy.scale.set(1.15, 1.05, 1.15);
       dummy.updateMatrix();
       ironInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(Math.cos(a) * (r + 1.4), -3, Math.sin(a) * (r + 1.4));
+      dummy.position.set(Math.cos(a) * (r + 1.6), -3, Math.sin(a) * (r + 1.6));
       dummy.updateMatrix();
       veinInst.setMatrixAt(i, dummy.matrix);
 

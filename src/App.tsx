@@ -3,7 +3,7 @@ import { ARENA_RINGS, NEON_COLORS } from './game/constants';
 import { SkycrashEngine } from './game/engine';
 import { DEFAULT_LOBBY_MAP_ID, getMapDefinition } from './game/maps';
 import { generateRoomCode, getRoomCodeFromUrl, RoomClient } from './net/room';
-import type { GameMode, HudSnapshot, QualityTier } from './types/game';
+import type { GameMode, HudSnapshot, QualityTier, SkyballDurationMin } from './types/game';
 import type { RoomStatusSnapshot } from './types/net';
 import { CountdownOverlay } from './ui/CountdownOverlay';
 import { HudOverlay } from './ui/HudOverlay';
@@ -30,6 +30,7 @@ const INITIAL_HUD: HudSnapshot = {
   vehicleLabel: DEFAULT_MAP.vehicleLabel,
   stamina: 100,
   damage: 0,
+  stability: 100,
   boosting: false,
   heldPowerUp: null,
   superBoostRemaining: 0,
@@ -38,6 +39,8 @@ const INITIAL_HUD: HudSnapshot = {
   anchorRemaining: 0,
   recoveryReady: true,
   recoveryCooldownRemaining: 0,
+  flipReady: true,
+  flipCooldownRemaining: 0,
   aliveCount: 0,
   totalCount: 0,
   localAlive: true,
@@ -46,22 +49,30 @@ const INITIAL_HUD: HudSnapshot = {
   spectatingName: null,
   spectatingColor: null,
   spectatingDamage: 0,
+  spectatingStability: 100,
+  spectatingKnockouts: 0,
   shrinkWarningText: null,
-  shrinkPhaseLabel: 'Opening Skirmish',
+  shrinkPhaseLabel: 'Tactical Opening',
+  activeArenaEventLabel: null,
+  activeArenaEventColor: null,
   currentRingRadius: ARENA_RINGS,
   killFeed: [],
   elapsedSeconds: 0,
   skyballScoreCyan: 0,
   skyballScoreOrange: 0,
-  skyballTimeRemaining: 180,
+  skyballTimeRemaining: 300,
   skyballOvertime: false,
+  ballCamEnabled: true,
+  ballIndicator: { visible: false, angleRad: 0, distance: 0 },
   goalBanner: null,
+  actionCallout: null,
   winningTeam: null,
   fps: 60,
   winnerId: null,
   winnerName: null,
   winnerColor: null,
   scoreboard: [],
+  mvpHighlights: [],
 };
 
 const INITIAL_ROOM_STATUS: RoomStatusSnapshot = {
@@ -74,6 +85,7 @@ const INITIAL_ROOM_STATUS: RoomStatusSnapshot = {
   isHost: false,
   isCreator: false,
   selectedMode: 'skycrash',
+  skyballDurationMin: 5,
   players: [],
   modeVotes: { skycrash: 0, skyball: 0 },
   localVote: null,
@@ -129,6 +141,7 @@ export const App: React.FC = () => {
   const [nickname, setNickname] = useState<string>(loadInitialNickname);
   const [color, setColor] = useState<string>(loadInitialColor);
   const [selectedMode, setSelectedMode] = useState<GameMode>(loadInitialMode);
+  const [skyballDurationMin, setSkyballDurationMin] = useState<SkyballDurationMin>(5);
   const [urlInviteCode] = useState<string | null>(() => getRoomCodeFromUrl());
   const [joinCodeInput, setJoinCodeInput] = useState<string>(() => getRoomCodeFromUrl() ?? '');
   const [roomStatus, setRoomStatus] = useState<RoomStatusSnapshot>(INITIAL_ROOM_STATUS);
@@ -251,6 +264,11 @@ export const App: React.FC = () => {
     roomRef.current?.setGameMode(mode);
   }, []);
 
+  const handleSelectSkyballDuration = useCallback((min: SkyballDurationMin) => {
+    setSkyballDurationMin(min);
+    roomRef.current?.setSkyballDuration(min);
+  }, []);
+
   const handleSwapTeam = useCallback(() => {
     roomRef.current?.swapLocalTeam();
   }, []);
@@ -264,8 +282,9 @@ export const App: React.FC = () => {
     setIsSolo(false);
     const code = generateRoomCode();
     setJoinCodeInput(code);
+    roomRef.current?.setSkyballDuration(skyballDurationMin);
     void roomRef.current?.join(code, nickname, color, true, selectedMode);
-  }, [nickname, color, selectedMode]);
+  }, [nickname, color, selectedMode, skyballDurationMin]);
 
   const handleJoinRoom = useCallback(
     (code: string) => {
@@ -302,9 +321,9 @@ export const App: React.FC = () => {
       setIsSolo(true);
       // 3v3 (5 bots + player = 6 crafts) in SKYBALL; 8 crafts (7 bots) in SKYCRASH
       const bots = mode === 'skyball' ? 5 : 7;
-      engineRef.current?.startSoloMatch(nickname, color, bots, mode);
+      engineRef.current?.startSoloMatch(nickname, color, bots, mode, skyballDurationMin);
     },
-    [nickname, color, roomStatus.status]
+    [nickname, color, roomStatus.status, skyballDurationMin]
   );
 
   const handlePlayAgain = useCallback(
@@ -316,13 +335,14 @@ export const App: React.FC = () => {
           nickname,
           color,
           nextMode === 'skyball' ? 5 : 7,
-          nextMode
+          nextMode,
+          skyballDurationMin
         );
       } else if (roomStatus.isHost) {
         roomRef.current?.startMatch(modeOverride);
       }
     },
-    [isSolo, hud.gameMode, nickname, color, roomStatus.isHost]
+    [isSolo, hud.gameMode, nickname, color, roomStatus.isHost, skyballDurationMin]
   );
 
   const handleBackToLobby = useCallback(() => {
@@ -344,6 +364,10 @@ export const App: React.FC = () => {
     engine.audio.unlock();
     const nextMuted = engine.audio.toggleMute();
     setMuted(nextMuted);
+  }, []);
+
+  const handleToggleBallCam = useCallback(() => {
+    engineRef.current?.toggleBallCam();
   }, []);
 
   const handleSpectatorPrev = useCallback(() => {
@@ -370,6 +394,10 @@ export const App: React.FC = () => {
     engineRef.current?.triggerTouchPowerUp();
   }, []);
 
+  const handleQuickFlip = useCallback(() => {
+    engineRef.current?.triggerQuickFlip();
+  }, []);
+
   const inLobby = hud.phase === 'lobby';
   const modeLabel = isSolo
     ? 'Solo Practice'
@@ -389,6 +417,7 @@ export const App: React.FC = () => {
           nickname={nickname}
           color={color}
           selectedMode={selectedMode}
+          skyballDurationMin={skyballDurationMin}
           joinCodeInput={joinCodeInput}
           invitedFromUrl={Boolean(urlInviteCode)}
           roomStatus={roomStatus}
@@ -400,6 +429,7 @@ export const App: React.FC = () => {
           onNicknameChange={setNickname}
           onColorChange={setColor}
           onSelectMode={handleSelectMode}
+          onSelectSkyballDuration={handleSelectSkyballDuration}
           onSwapTeam={handleSwapTeam}
           onJoinCodeInputChange={setJoinCodeInput}
           onCreateRoom={handleCreateRoom}
@@ -443,6 +473,7 @@ export const App: React.FC = () => {
           quality={quality}
           showFps={showFps}
           onToggleMute={handleToggleMute}
+          onToggleBallCam={handleToggleBallCam}
           onCycleQuality={handleCycleQuality}
           onToggleFps={handleToggleFps}
           onSpectatorPrev={handleSpectatorPrev}
@@ -459,6 +490,7 @@ export const App: React.FC = () => {
           onStick={handleTouchStick}
           onBoost={handleTouchBoost}
           onPowerUp={handleTouchPowerUp}
+          onQuickFlip={handleQuickFlip}
         />
       )}
 

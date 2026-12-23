@@ -5,6 +5,10 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 import type {
+  ActionCallout,
+  ActiveArenaEvent,
+  ArenaEventType,
+  BallIndicatorState,
   BallState,
   CraftKinematics,
   EliminationEvent,
@@ -13,11 +17,13 @@ import type {
   HudSnapshot,
   MapId,
   MatchPhase,
+  MvpHighlight,
   PlayerProfile,
   PowerUpOrb,
   PowerUpType,
   QualityTier,
   ScoreRow,
+  SkyballDurationMin,
   TeamId,
 } from '../types/game';
 import type { CompactBallTuple, GameNetEvent, PosePacket, SharedMatchState } from '../types/net';
@@ -27,6 +33,9 @@ import { SoundEngine } from './audio';
 import { BotBrain } from './bots';
 import {
   ANCHOR_DURATION_MS,
+  ARENA_EVENT_DURATION_MS,
+  ARENA_EVENT_INITIAL_DELAY_MS,
+  ARENA_EVENT_INTERVAL_MS,
   ARENA_RINGS,
   BOT_ROSTER,
   COUNTDOWN_SECONDS,
@@ -38,6 +47,7 @@ import {
   POWERUP_META,
   POWERUP_PICKUP_RADIUS,
   POWERUP_SPAWN_INTERVAL_MS,
+  REPAIR_DAMAGE_REDUCTION,
   SHIELD_DURATION_MS,
   SHOCKWAVE_DAMAGE,
   SHOCKWAVE_FORCE,
@@ -45,6 +55,7 @@ import {
   SHRINK_INITIAL_DELAY_MS,
   SHRINK_INTERVAL_MS,
   SKYBALL_GOAL_CELEBRATION_MS,
+  SKYBALL_HALF_L,
   SKYBALL_KICKOFF_SECONDS,
   SKYBALL_MATCH_DURATION_MS,
   SKYBALL_MAX_POWERUPS,
@@ -54,14 +65,17 @@ import {
   TILE_WARNING_DURATION_MS,
 } from './constants';
 import { HoverCraftRig } from './craft';
+import { ARENA_EVENT_META, ArenaEventManager } from './events';
 import { InputController } from './input';
 import { DEFAULT_LOBBY_MAP_ID, getMapDefinition, pickRandomMapId } from './maps';
 import { ParticleSystem } from './particles';
 import {
   applyAnchorPull,
   applySmashHit,
+  computeStability,
   createCraftKinematics,
   isAnchorActive,
+  isFlipReady,
   isHeavyArmorActive,
   isRecoveryReady,
   isShieldActive,
@@ -80,12 +94,13 @@ import {
   createInitialBall,
   resolveCraftBallCollision,
   SkyballBotBrain,
+  type SkyballBotRole,
   SkyballVisual,
   stepBallPhysics,
   stepSkyballCraft,
 } from './skyball';
 import { SkyboxEnvironment } from './skybox';
-import { SkyballStadium } from './stadium';
+import { SKYBALL_BOOST_PADS, SkyballStadium } from './stadium';
 
 export type { QualityTier };
 
@@ -105,12 +120,19 @@ const POWERUP_TYPES: PowerUpType[] = [
   'shield',
   'heavy_armor',
   'anchor',
+  'repair',
 ];
 const SKYBALL_POWERUP_TYPES: PowerUpType[] = [
   'shockwave',
   'super_boost',
   'shield',
   'heavy_armor',
+];
+const ARENA_EVENT_TYPES: ArenaEventType[] = [
+  'jump_pads',
+  'speed_rings',
+  'bumper_pillars',
+  'mega_drop',
 ];
 
 export class SkycrashEngine {
@@ -123,6 +145,7 @@ export class SkycrashEngine {
 
   private skybox: SkyboxEnvironment;
   private arena: HexArena;
+  private arenaEvents: ArenaEventManager;
   private stadium: SkyballStadium;
   private ballVisual: SkyballVisual;
   private particles: ParticleSystem;
@@ -142,6 +165,7 @@ export class SkycrashEngine {
   private lastBallHitLocalAt = 0;
   private lastLocalRemoteHitAt = new Map<string, number>();
   private pendingOrbClaims = new Map<string, number>();
+  private pendingBoostPadClaims = new Map<string, number>();
   private clockOffsetMs = 0;
 
   // Mode, Map & Match State
@@ -178,21 +202,35 @@ export class SkycrashEngine {
   private skyballGoalCelebrateUntil = 0;
   private skyballPendingOvertimeWin: TeamId | null = null;
   private winningTeam: TeamId | null = null;
+  private ballCamEnabled = true;
+  private ballIndicator: BallIndicatorState = { visible: false, angleRad: 0, distance: 0 };
+  private boostPadRespawns: Record<string, number> = {};
+  private goalSlowMoUntilEpoch = 0;
+  private lastGoalSpot = new THREE.Vector3();
+  private lastPowerStrikeTouchId: string | null = null;
+  private lastPowerStrikeTouchAt = 0;
 
-  // Match timing & scoring
+  // Match timing, arena events, juice & scoring
   private currentRoundId = -1;
   private matchStartEpoch = 0;
   private lastCountdownBeep = -1;
   private nextShrinkAtEpoch = 0;
   private currentShrinkRing = ARENA_RINGS;
   private nextPowerUpAtEpoch = 0;
+  private nextArenaEventAtEpoch = 0;
+  private lastArenaEventType: ArenaEventType | null = null;
   private shrinkWarningText: string | null = null;
+  private actionCallout: ActionCallout | null = null;
+  private hitStopUntilPerf = 0;
   private killFeed: EliminationEvent[] = [];
   private eliminatedOrder: string[] = [];
   private killCounts = new Map<string, number>();
+  private saveCounts = new Map<string, number>();
+  private survivalSecById = new Map<string, number>();
   private soloTotalWins = new Map<string, number>();
   private winnerId: string | null = null;
   private scoreboard: ScoreRow[] = [];
+  private mvpHighlights: MvpHighlight[] = [];
   private sharedMatchState: SharedMatchState | null = null;
   private livePlayerIds = new Set<string>();
   private localElimSent = false;
@@ -202,6 +240,7 @@ export class SkycrashEngine {
   private camLook = new THREE.Vector3(0, 0, 0);
   private desiredCamPos = new THREE.Vector3();
   private desiredCamLook = new THREE.Vector3();
+  private scratchProj = new THREE.Vector3();
   private shakeTrauma = 0;
   private currentFov = 60;
   private lowPower = false;
@@ -225,7 +264,7 @@ export class SkycrashEngine {
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(60, w / h, 0.2, 460);
+    this.camera = new THREE.PerspectiveCamera(60, w / h, 0.2, 580);
     this.camera.position.copy(this.camPos);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -257,6 +296,7 @@ export class SkycrashEngine {
     const lobbyMap = getMapDefinition(DEFAULT_LOBBY_MAP_ID);
     this.skybox = new SkyboxEnvironment(this.scene, this.lowPower, this.renderer, lobbyMap);
     this.arena = new HexArena(this.scene, lobbyMap);
+    this.arenaEvents = new ArenaEventManager(this.scene);
     this.stadium = new SkyballStadium(this.scene, lobbyMap);
     this.ballVisual = new SkyballVisual(this.scene);
     this.particles = new ParticleSystem(this.scene);
@@ -267,9 +307,20 @@ export class SkycrashEngine {
         const muted = this.audio.toggleMute();
         this.callbacks.onMuteChanged(muted);
       },
+      onBallCamToggle: () => {
+        if (this.activeGameMode === 'skyball' && this.mode !== 'lobby') {
+          this.toggleBallCam();
+        }
+      },
       onSpectateNext: () => {
         if (this.phase === 'playing') {
-          this.cycleSpectatorTarget(1);
+          const local = this.crafts.get(this.localPlayerId);
+          if (this.activeGameMode === 'skyball' && local && local.alive) {
+            // Tab toggles Ball-Cam while playing SKYBALL!
+            this.toggleBallCam();
+          } else {
+            this.cycleSpectatorTarget(1);
+          }
         }
       },
     });
@@ -414,6 +465,25 @@ export class SkycrashEngine {
     this.input.triggerPowerUp();
   }
 
+  public triggerQuickFlip(): void {
+    this.input.triggerQuickFlip();
+  }
+
+  public toggleBallCam(): void {
+    this.ballCamEnabled = !this.ballCamEnabled;
+    this.emitHudNow();
+  }
+
+  private showActionCallout(title: string, color: string, subtitle?: string, durationMs = 1900): void {
+    this.actionCallout = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      title,
+      subtitle,
+      color,
+      expiresAtEpoch: this.epochNow() + durationMs,
+    };
+  }
+
   public setLobbyPreview(nickname: string, color: string): void {
     this.previewRig.setAppearance(nickname || 'Pilot', color, false);
   }
@@ -429,6 +499,7 @@ export class SkycrashEngine {
     this.clearMatchActors();
     this.applyMap(DEFAULT_LOBBY_MAP_ID);
     this.arena.reset();
+    this.arenaEvents.clear();
     this.applyArenaVisibility();
     this.previewRig.root.visible = true;
     this.emitHudNow();
@@ -438,7 +509,8 @@ export class SkycrashEngine {
     nickname: string,
     color: string,
     botCount = 7,
-    gameMode: GameMode = 'skycrash'
+    gameMode: GameMode = 'skycrash',
+    skyballDurationMin: SkyballDurationMin = 5
   ): void {
     this.audio.unlock();
     this.mode = 'solo';
@@ -453,6 +525,7 @@ export class SkycrashEngine {
     this.lastMatchMapId = nextMap;
     this.applyMap(nextMap);
     this.arena.reset();
+    this.arenaEvents.clear();
     this.applyArenaVisibility();
 
     const players: PlayerProfile[] = [];
@@ -522,13 +595,20 @@ export class SkycrashEngine {
     this.nextShrinkAtEpoch = this.matchStartEpoch + SHRINK_INITIAL_DELAY_MS;
     this.nextPowerUpAtEpoch =
       this.matchStartEpoch + (gameMode === 'skyball' ? 3500 : 2200);
+    this.nextArenaEventAtEpoch = this.matchStartEpoch + ARENA_EVENT_INITIAL_DELAY_MS;
+    this.lastArenaEventType = null;
     this.shrinkWarningText = null;
+    this.actionCallout = null;
+    this.hitStopUntilPerf = 0;
     this.killFeed = [];
     this.eliminatedOrder = [];
     this.killCounts.clear();
+    this.saveCounts.clear();
+    this.survivalSecById.clear();
     this.winnerId = null;
     this.winningTeam = null;
     this.scoreboard = [];
+    this.mvpHighlights = [];
     this.spectateTargetId = null;
     this.localElimSent = false;
 
@@ -536,14 +616,19 @@ export class SkycrashEngine {
     this.ball = createInitialBall();
     this.ballInterpolator.clear();
     this.skyballScore = { cyan: 0, orange: 0 };
-    this.skyballClockMsRemaining = SKYBALL_MATCH_DURATION_MS;
+    this.skyballClockMsRemaining =
+      skyballDurationMin === 7 ? 7 * 60_000 : SKYBALL_MATCH_DURATION_MS;
     this.skyballClockAnchorEpoch = 0;
     this.skyballOvertime = false;
     this.skyballKickoffSeq = 0;
     this.skyballKickoffEndEpoch = 0;
     this.skyballGoalBanner = null;
     this.skyballGoalCelebrateUntil = 0;
+    this.goalSlowMoUntilEpoch = 0;
     this.skyballPendingOvertimeWin = null;
+    this.boostPadRespawns = {};
+    this.pendingBoostPadClaims.clear();
+    this.ballCamEnabled = true;
 
     this.input.setEnabled(true);
     this.snapCameraBehindLocal();
@@ -582,11 +667,13 @@ export class SkycrashEngine {
       this.applyMap(matchState.mapId ?? DEFAULT_LOBBY_MAP_ID);
       this.lastMatchMapId = this.activeMapId;
       this.arena.reset();
+      this.arenaEvents.clear();
       this.applyArenaVisibility();
       this.interpolator.clear();
       this.ballInterpolator.clear();
       this.lastLocalRemoteHitAt.clear();
       this.pendingOrbClaims.clear();
+      this.pendingBoostPadClaims.clear();
 
       this.setupRoundActors(players, matchState.spawnOrder, true, matchState.teams ?? {});
       this.matchStartEpoch = matchState.matchStartEpoch;
@@ -600,13 +687,23 @@ export class SkycrashEngine {
         nowEpoch + 2200,
         matchState.matchStartEpoch + (this.activeGameMode === 'skyball' ? 3500 : 2200)
       );
+      this.nextArenaEventAtEpoch = Math.max(
+        nowEpoch + 5000,
+        matchState.matchStartEpoch + ARENA_EVENT_INITIAL_DELAY_MS
+      );
+      this.lastArenaEventType = null;
       this.shrinkWarningText = null;
+      this.actionCallout = null;
+      this.hitStopUntilPerf = 0;
       this.killFeed = [];
       this.eliminatedOrder = [...matchState.eliminatedIds];
       this.killCounts = new Map(Object.entries(matchState.killCounts));
+      this.saveCounts = new Map(Object.entries(matchState.saveCounts ?? {}));
+      this.survivalSecById.clear();
       this.winnerId = matchState.winnerId;
       this.winningTeam = matchState.winningTeam ?? null;
       this.scoreboard = matchState.scoreboard;
+      this.mvpHighlights = matchState.mvpHighlights ?? [];
       this.spectateTargetId = null;
       this.localElimSent = false;
 
@@ -623,7 +720,10 @@ export class SkycrashEngine {
       this.skyballKickoffEndEpoch = matchState.skyballKickoffEndEpoch ?? 0;
       this.skyballGoalBanner = matchState.skyballGoalBanner ?? null;
       this.skyballGoalCelebrateUntil = 0;
+      this.goalSlowMoUntilEpoch = 0;
       this.skyballPendingOvertimeWin = null;
+      this.boostPadRespawns = { ...(matchState.boostPadRespawns ?? {}) };
+      this.ballCamEnabled = true;
 
       this.input.setEnabled(true);
       this.snapCameraBehindLocal();
@@ -632,6 +732,7 @@ export class SkycrashEngine {
       if (!wasHost && isHost && matchState.phase === 'playing') {
         this.nextShrinkAtEpoch = nowEpoch + Math.min(SHRINK_INTERVAL_MS, 5000);
         this.nextPowerUpAtEpoch = nowEpoch + 2500;
+        this.nextArenaEventAtEpoch = nowEpoch + 6500;
       }
 
       // Update profiles (e.g., host badge migration)
@@ -652,11 +753,15 @@ export class SkycrashEngine {
     this.currentShrinkRing = matchState.shrinkRingIndex;
     this.eliminatedOrder = [...matchState.eliminatedIds];
     this.killCounts = new Map(Object.entries(matchState.killCounts));
+    this.saveCounts = new Map(Object.entries(matchState.saveCounts ?? {}));
     this.winnerId = matchState.winnerId;
     this.winningTeam = matchState.winningTeam ?? null;
     this.scoreboard = matchState.scoreboard;
+    if (matchState.mvpHighlights) {
+      this.mvpHighlights = matchState.mvpHighlights;
+    }
 
-    // Sync SKYBALL clock, score, goal banner & post-goal kickoff resets
+    // Sync SKYBALL clock, score, boost pads, goal banner & post-goal kickoff resets
     if (this.activeGameMode === 'skyball') {
       if (matchState.skyballScore) {
         this.skyballScore = { ...matchState.skyballScore };
@@ -669,6 +774,9 @@ export class SkycrashEngine {
       }
       this.skyballOvertime = Boolean(matchState.skyballOvertime);
       this.skyballGoalBanner = matchState.skyballGoalBanner ?? null;
+      if (matchState.boostPadRespawns) {
+        this.boostPadRespawns = { ...matchState.boostPadRespawns };
+      }
 
       const nextKickSeq = matchState.skyballKickoffSeq ?? 0;
       if (nextKickSeq > this.skyballKickoffSeq) {
@@ -680,8 +788,9 @@ export class SkycrashEngine {
         this.skyballKickoffEndEpoch = matchState.skyballKickoffEndEpoch;
       }
     } else {
-      // Apply authoritative SKYCRASH tile drops
+      // Apply authoritative SKYCRASH tile drops & active arena event
       this.arena.applyDropSchedule(matchState.tileDrops);
+      this.arenaEvents.setEvent(matchState.arenaEvent ?? null);
     }
 
     // Sync power-up orbs
@@ -783,6 +892,19 @@ export class SkycrashEngine {
       this.particles.emitGoalExplosion(event.x, event.y, event.z, hex);
       this.audio.playGoalHorn();
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.95);
+      this.lastGoalSpot.set(event.x, event.y, event.z);
+      this.goalSlowMoUntilEpoch = this.epochNow() + 2000;
+    } else if (event.kind === 'boost_pad_claim') {
+      if (this.isHost && this.sharedMatchState && this.activeGameMode === 'skyball') {
+        const pad = SKYBALL_BOOST_PADS.find((p) => p.id === event.padId);
+        const nowEpoch = this.epochNow();
+        if (pad && (this.boostPadRespawns[pad.id] ?? 0) <= nowEpoch) {
+          const nextRespawns = { ...this.boostPadRespawns, [pad.id]: nowEpoch + pad.respawnMs };
+          this.boostPadRespawns = nextRespawns;
+          this.particles.emitPickupBurst(pad.x, pad.isBig ? 1.4 : 0.4, pad.z, '#fbbf24');
+          this.publishHostState({ ...this.sharedMatchState, boostPadRespawns: nextRespawns });
+        }
+      }
     } else if (event.kind === 'pickup_claim') {
       // Host validates and grants the orb exclusively to the first claimant
       if (this.isHost && this.sharedMatchState) {
@@ -933,10 +1055,11 @@ export class SkycrashEngine {
 
       if (profile.isBot) {
         if (isSkyball) {
-          // First bot on each team plays sweeper/defender; others play aggressive strikers!
-          const isDef =
-            team === 'cyan' ? cyanBotIdx++ === 0 : orangeBotIdx++ === 0;
-          this.skyballBots.set(id, new SkyballBotBrain(isDef, (idx + 1) * 0.31));
+          // Spread bots into 3 distinct tactical roles per team (Goalie, Striker, Midfielder)
+          const roleOrder: SkyballBotRole[] = ['goalie', 'striker', 'midfielder', 'striker', 'midfielder'];
+          const teamIdx = team === 'cyan' ? cyanBotIdx++ : orangeBotIdx++;
+          const role = roleOrder[teamIdx % roleOrder.length];
+          this.skyballBots.set(id, new SkyballBotBrain(role, (idx + 1) * 0.31));
         } else {
           this.bots.set(id, new BotBrain((idx + 1) * 0.37));
         }
@@ -964,6 +1087,7 @@ export class SkycrashEngine {
       craft.roll = 0;
       craft.stamina = 100;
       craft.knockbackUntil = 0;
+      craft.flipDashUntil = 0;
       craft.boosting = false;
     }
     this.ball = createInitialBall();
@@ -983,6 +1107,7 @@ export class SkycrashEngine {
     this.bots.clear();
     this.skyballBots.clear();
     this.teamById.clear();
+    this.arenaEvents.clear();
     this.syncOrbVisuals([]);
   }
 
@@ -1040,12 +1165,22 @@ export class SkycrashEngine {
 
     this.accumulator += rawDt;
     const syncedEpoch = this.epochNow();
+    const inGoalSlowMo =
+      this.activeGameMode === 'skyball' &&
+      this.phase === 'playing' &&
+      syncedEpoch < this.goalSlowMoUntilEpoch;
+    const inHitStop = nowPerf < this.hitStopUntilPerf;
+
     while (this.accumulator >= FIXED_DT) {
-      this.fixedUpdate(FIXED_DT, nowPerf, syncedEpoch);
+      if (!inHitStop) {
+        const simDt = inGoalSlowMo ? FIXED_DT * 0.28 : FIXED_DT;
+        this.fixedUpdate(simDt, nowPerf, syncedEpoch);
+      }
       this.accumulator -= FIXED_DT;
     }
 
-    this.renderUpdate(rawDt, nowPerf, syncedEpoch);
+    const renderDt = inGoalSlowMo ? rawDt * 0.35 : rawDt;
+    this.renderUpdate(renderDt, nowPerf, syncedEpoch);
     if (this.quality === 'low') {
       // Skip post-processing entirely (tone mapping is applied by the renderer directly)
       this.renderer.render(this.scene, this.camera);
@@ -1101,13 +1236,37 @@ export class SkycrashEngine {
         this.activatePowerUp(localCraft, nowPerf);
       }
 
+      const wasOffEdge = !this.arena.isSupported(localCraft.x, localCraft.z) || localCraft.y < CRAFT_HOVER_HEIGHT - 0.5;
       const res = stepCraftKinematics(localCraft, localInput, this.arena, dt, nowPerf, allowControls);
       if (res.recoveryTriggered) {
         this.audio.playPowerUpPickup();
         this.particles.emitPickupBurst(localCraft.x, localCraft.y + 0.1, localCraft.z, '#38e8ff');
-        this.particles.spawnShockwaveRing(localCraft.x, localCraft.y, localCraft.z, '#38e8ff', 3.6);
-        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.25);
+        this.particles.spawnShockwaveRing(localCraft.x, localCraft.y, localCraft.z, '#38e8ff', 4.2);
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+        if (wasOffEdge) {
+          this.showActionCallout('CLUTCH SAVE!', '#38e8ff', 'Emergency Thruster Recovery', 1650);
+        }
       }
+
+      if (allowControls && localCraft.alive) {
+        const evtRes = this.arenaEvents.applyCraftInteraction(localCraft, nowPerf, nowEpoch);
+        if (evtRes.jumpTriggered) {
+          this.audio.playJumpPad();
+          this.particles.spawnShockwaveRing(evtRes.fxX, evtRes.fxY, evtRes.fxZ, '#22d3ee', 5.2);
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+          this.showActionCallout('SKY LAUNCH!', '#22d3ee', 'Jump Pad Boost', 1350);
+        } else if (evtRes.speedRingTriggered) {
+          this.audio.playPowerUpPickup();
+          this.particles.emitPickupBurst(evtRes.fxX, evtRes.fxY, evtRes.fxZ, '#fbbf24');
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.25);
+          this.showActionCallout('HYPER SPEED!', '#fbbf24', 'Speed Ring Overdrive', 1400);
+        } else if (evtRes.pillarBounced) {
+          this.audio.playCollision(0.55);
+          this.particles.emitCollisionSparks(evtRes.fxX, evtRes.fxY, evtRes.fxZ, '#c084fc', '#ffffff', 0.75);
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
+        }
+      }
+
       this.audio.setBoostActive(
         allowControls && localCraft.alive && localCraft.boosting,
         isSuperBoostActive(localCraft, nowPerf)
@@ -1131,6 +1290,14 @@ export class SkycrashEngine {
         const res = stepCraftKinematics(bot, botInput, this.arena, dt, nowPerf, allowControls);
         if (res.recoveryTriggered) {
           this.particles.emitPickupBurst(bot.x, bot.y + 0.1, bot.z, '#38e8ff');
+        }
+        if (allowControls && bot.alive) {
+          const evtRes = this.arenaEvents.applyCraftInteraction(bot, nowPerf, nowEpoch);
+          if (evtRes.jumpTriggered) {
+            this.particles.spawnShockwaveRing(evtRes.fxX, evtRes.fxY, evtRes.fxZ, '#22d3ee', 4.5);
+          } else if (evtRes.pillarBounced) {
+            this.particles.emitCollisionSparks(evtRes.fxX, evtRes.fxY, evtRes.fxZ, '#c084fc', '#ffffff', 0.6);
+          }
         }
         if (res.eliminatedNow) {
           this.soloRegisterElimination(bot, nowPerf);
@@ -1164,6 +1331,9 @@ export class SkycrashEngine {
                   this.audio.playShieldActivate();
                 } else {
                   this.audio.playCollision(col.intensity);
+                  if (col.intensity > 1.12) {
+                    this.hitStopUntilPerf = Math.max(this.hitStopUntilPerf, nowPerf + 40);
+                  }
                 }
                 this.shakeTrauma = Math.min(1, this.shakeTrauma + col.intensity * 0.65);
               }
@@ -1180,7 +1350,7 @@ export class SkycrashEngine {
         }
       }
 
-      // Solo arena shrink & power-up spawner
+      // Solo arena shrink, tactical arena events & power-up spawner
       if (this.phase === 'playing') {
         this.updateSoloDirector(nowEpoch);
       }
@@ -1234,6 +1404,9 @@ export class SkycrashEngine {
               this.audio.playShieldActivate();
             } else {
               this.audio.playCollision(col.intensity);
+              if (col.intensity > 1.12) {
+                this.hitStopUntilPerf = Math.max(this.hitStopUntilPerf, nowPerf + 40);
+              }
             }
             if (!col.blockedByShield) {
               this.shakeTrauma = Math.min(1, this.shakeTrauma + col.intensity * 0.65);
@@ -1271,7 +1444,7 @@ export class SkycrashEngine {
         });
       }
 
-      // Multiplayer Host director (shrinking tiles & power-up spawns)
+      // Multiplayer Host director (shrinking tiles, arena events & power-up spawns)
       if (this.isHost && this.phase === 'playing' && this.sharedMatchState) {
         this.updateMultiplayerHostDirector(nowEpoch);
       }
@@ -1325,7 +1498,18 @@ export class SkycrashEngine {
     if (!type) return;
     craft.heldPowerUp = null;
 
-    if (type === 'super_boost') {
+    if (type === 'repair') {
+      craft.damage = Math.max(0, craft.damage - REPAIR_DAMAGE_REDUCTION);
+      craft.stamina = 100;
+      craft.knockbackUntil = 0;
+      this.particles.emitPickupBurst(craft.x, craft.y + 0.3, craft.z, '#4ade80');
+      this.particles.spawnShockwaveRing(craft.x, craft.y, craft.z, '#4ade80', 5.2);
+      if (craft.id === this.localPlayerId) {
+        this.audio.playRepair();
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.2);
+        this.showActionCallout('HULL REPAIRED!', '#4ade80', 'Stability Restored & Full Boost', 1650);
+      }
+    } else if (type === 'super_boost') {
       craft.stamina = 100;
       craft.superBoostUntil = nowPerf + SUPER_BOOST_DURATION_MS;
       craft.knockbackUntil = 0; // Break out of knockback hitstun immediately
@@ -1494,6 +1678,10 @@ export class SkycrashEngine {
     if (victimProfile) {
       const alreadyInFeed = this.killFeed.some((e) => e.victimId === victimId);
       if (!alreadyInFeed) {
+        if (!this.survivalSecById.has(victimId)) {
+          const survived = Math.max(0, Math.round((this.epochNow() - this.matchStartEpoch) / 1000));
+          this.survivalSecById.set(victimId, survived);
+        }
         const remainingAlive = Array.from(this.crafts.values()).filter((c) => c.alive).length;
         this.killFeed = [
           {
@@ -1509,6 +1697,17 @@ export class SkycrashEngine {
           },
           ...this.killFeed,
         ].slice(0, 5);
+
+        if (killerId === this.localPlayerId) {
+          this.showActionCallout('RING OUT!', '#f97316', `Knocked out ${victimProfile.nickname}!`, 1900);
+        } else if (victimId === this.localPlayerId) {
+          this.showActionCallout(
+            'RING OUT!',
+            '#ef4444',
+            killerProfile ? `Eliminated by ${killerProfile.nickname}` : 'Fell into the sky chasm',
+            2100
+          );
+        }
       }
     }
   }
@@ -1533,6 +1732,7 @@ export class SkycrashEngine {
       this.winnerId = winner;
       this.soloTotalWins.set(winner, (this.soloTotalWins.get(winner) ?? 0) + 1);
       this.scoreboard = this.buildScoreboard(winner, this.eliminatedOrder, this.soloTotalWins);
+      this.mvpHighlights = this.buildMvpHighlights(this.scoreboard, 'skycrash');
       this.phase = 'gameover';
       this.audio.setBoostActive(false);
       this.audio.playVictory();
@@ -1562,6 +1762,8 @@ export class SkycrashEngine {
       const winsMap = new Map(Object.entries(nextWins));
       this.killCounts = new Map(Object.entries(nextKills));
       const board = this.buildScoreboard(winnerId, nextElims, winsMap);
+      const mvps = this.buildMvpHighlights(board, 'skycrash');
+      this.mvpHighlights = mvps;
 
       this.publishHostState({
         ...this.sharedMatchState,
@@ -1571,6 +1773,7 @@ export class SkycrashEngine {
         totalWins: nextWins,
         winnerId,
         scoreboard: board,
+        mvpHighlights: mvps,
       });
     } else {
       this.publishHostState({
@@ -1588,10 +1791,12 @@ export class SkycrashEngine {
   ): ScoreRow[] {
     const allProfiles = Array.from(this.profiles.values());
     const total = allProfiles.length;
+    const finalElapsed = Math.max(1, Math.round((this.epochNow() - this.matchStartEpoch) / 1000));
 
     const rows: ScoreRow[] = allProfiles.map((p) => {
       const elimIdx = eliminatedOrder.indexOf(p.id);
-      const placement = p.id === winnerId ? 1 : elimIdx === -1 ? 1 : total - elimIdx;
+      const isWinnerOrAlive = p.id === winnerId || elimIdx === -1;
+      const placement = isWinnerOrAlive ? 1 : total - elimIdx;
       return {
         id: p.id,
         nickname: p.nickname,
@@ -1599,8 +1804,10 @@ export class SkycrashEngine {
         isBot: p.isBot,
         placement,
         knockouts: this.killCounts.get(p.id) ?? 0,
+        saves: 0,
+        survivalSec: isWinnerOrAlive ? finalElapsed : (this.survivalSecById.get(p.id) ?? 0),
         totalWins: winsMap.get(p.id) ?? 0,
-        alive: p.id === winnerId || elimIdx === -1,
+        alive: isWinnerOrAlive,
       };
     });
 
@@ -1608,8 +1815,126 @@ export class SkycrashEngine {
     return rows;
   }
 
+  private buildMvpHighlights(rows: ScoreRow[], gameMode: GameMode): MvpHighlight[] {
+    if (rows.length === 0) return [];
+    const highlights: MvpHighlight[] = [];
+
+    if (gameMode === 'skycrash') {
+      const topKo = [...rows].sort((a, b) => b.knockouts - a.knockouts || a.placement - b.placement)[0];
+      if (topKo && topKo.knockouts > 0) {
+        highlights.push({
+          label: 'MOST KNOCKOUTS',
+          playerName: topKo.nickname,
+          playerColor: topKo.color,
+          statText: `${topKo.knockouts} KO${topKo.knockouts === 1 ? '' : 's'}`,
+        });
+      }
+      const longest = [...rows].sort((a, b) => b.survivalSec - a.survivalSec || a.placement - b.placement)[0];
+      if (longest) {
+        const m = Math.floor(longest.survivalSec / 60);
+        const s = longest.survivalSec % 60;
+        highlights.push({
+          label: 'LONGEST SURVIVAL',
+          playerName: longest.nickname,
+          playerColor: longest.color,
+          statText: `${m}:${String(s).padStart(2, '0')}`,
+        });
+      }
+    } else {
+      const topScorer = [...rows].sort((a, b) => b.knockouts - a.knockouts || a.placement - b.placement)[0];
+      if (topScorer && topScorer.knockouts > 0) {
+        highlights.push({
+          label: 'TOP SCORER',
+          playerName: topScorer.nickname,
+          playerColor: topScorer.color,
+          statText: `${topScorer.knockouts} Goal${topScorer.knockouts === 1 ? '' : 's'}`,
+        });
+      }
+      const topSaver = [...rows].sort((a, b) => b.saves - a.saves || a.placement - b.placement)[0];
+      if (topSaver && topSaver.saves > 0) {
+        highlights.push({
+          label: 'WALL OF STEEL',
+          playerName: topSaver.nickname,
+          playerColor: topSaver.color,
+          statText: `${topSaver.saves} Save${topSaver.saves === 1 ? '' : 's'}`,
+        });
+      }
+      const mvp = [...rows].sort(
+        (a, b) =>
+          (b.knockouts * 2 + b.saves) - (a.knockouts * 2 + a.saves) || a.placement - b.placement
+      )[0];
+      if (mvp) {
+        highlights.push({
+          label: 'MATCH MVP',
+          playerName: mvp.nickname,
+          playerColor: mvp.color,
+          statText: `${mvp.knockouts}G · ${mvp.saves}S`,
+        });
+      }
+    }
+
+    return highlights;
+  }
+
+  private generateArenaEvent(nowEpoch: number): { event: ActiveArenaEvent; bonusOrbs: PowerUpOrb[] } | null {
+    const intact = this.arena.getIntactTiles();
+    if (intact.length < 12) return null;
+
+    const pool = ARENA_EVENT_TYPES.filter((t) => t !== this.lastArenaEventType);
+    const type = pool[Math.floor(Math.random() * pool.length)] ?? 'jump_pads';
+    this.lastArenaEventType = type;
+
+    const spots: Array<{ x: number; z: number }> = [];
+    const bonusOrbs: PowerUpOrb[] = [];
+
+    if (type === 'mega_drop') {
+      spots.push({ x: 0, z: 0 });
+      const centerTiles = intact
+        .filter((t) => t.ring <= 3 && !this.activeOrbs.some((o) => o.tileKey === t.key))
+        .sort(() => Math.random() - 0.5)
+        .slice(0, 3);
+      for (const tile of centerTiles) {
+        const orbType = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
+        bonusOrbs.push({
+          id: `mega-${nowEpoch}-${tile.key}`,
+          type: orbType,
+          tileKey: tile.key,
+          x: tile.x,
+          z: tile.z,
+          spawnedAt: nowEpoch,
+        });
+      }
+    } else {
+      // Pick 4 well-spaced intact tiles on mid-rings
+      const maxRing = Math.max(2, this.currentShrinkRing - 2);
+      const minRing = Math.max(2, Math.floor(maxRing * 0.45));
+      const candidates = intact
+        .filter((t) => t.ring >= minRing && t.ring <= maxRing)
+        .sort(() => Math.random() - 0.5);
+      for (const t of candidates) {
+        if (spots.length >= 4) break;
+        const farEnough = spots.every((s) => Math.hypot(s.x - t.x, s.z - t.z) >= 13);
+        if (farEnough) {
+          spots.push({ x: Number(t.x.toFixed(1)), z: Number(t.z.toFixed(1)) });
+        }
+      }
+      if (spots.length === 0) return null;
+    }
+
+    return {
+      event: {
+        id: `evt-${nowEpoch}-${type}`,
+        type,
+        startedAtEpoch: nowEpoch,
+        expiresAtEpoch: nowEpoch + ARENA_EVENT_DURATION_MS,
+        spots,
+      },
+      bonusOrbs,
+    };
+  }
+
   private updateSoloDirector(nowEpoch: number): void {
-    // Shrink outermost remaining ring
+    // Shrink outermost remaining ring (4-stage collapse: intact -> cracked -> shaking -> falling -> gone)
     if (this.currentShrinkRing >= 1 && nowEpoch >= this.nextShrinkAtEpoch) {
       const ringToDrop = this.currentShrinkRing;
       this.currentShrinkRing -= 1;
@@ -1618,7 +1943,7 @@ export class SkycrashEngine {
       const ringList = this.arena.ringTiles.get(ringToDrop) ?? [];
       const schedule: Record<string, { warnAt: number; dropAt: number }> = {};
       ringList.forEach((tile, idx) => {
-        const stagger = (idx % 6) * 140 + Math.random() * 220;
+        const stagger = (idx % 6) * 180 + Math.random() * 260;
         const warnAt = nowEpoch + stagger;
         schedule[tile.key] = {
           warnAt,
@@ -1627,18 +1952,34 @@ export class SkycrashEngine {
       });
       this.arena.applyDropSchedule(schedule);
       this.shrinkWarningText =
-        ringToDrop === 1 ? 'FINAL RING — SUDDEN DEATH!' : `RING ${ringToDrop} COLLAPSING!`;
+        ringToDrop === 1 ? 'FINAL RING — SUDDEN DEATH!' : `RING ${ringToDrop} CRACKING!`;
     }
 
-    // Clear shrink text after warning passes
-    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - SHRINK_INTERVAL_MS + 4400) {
+    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - SHRINK_INTERVAL_MS + 5200) {
       this.shrinkWarningText = null;
+    }
+
+    // Tactical mid-round Arena Events!
+    if (nowEpoch >= this.nextArenaEventAtEpoch) {
+      this.nextArenaEventAtEpoch = nowEpoch + ARENA_EVENT_INTERVAL_MS;
+      const gen = this.generateArenaEvent(nowEpoch);
+      if (gen) {
+        this.arenaEvents.setEvent(gen.event);
+        const meta = ARENA_EVENT_META[gen.event.type];
+        this.audio.playEventChime();
+        this.showActionCallout(meta.label, meta.color, meta.subtitle, 2400);
+        if (gen.bonusOrbs.length > 0) {
+          this.syncOrbVisuals([...this.activeOrbs, ...gen.bonusOrbs]);
+        }
+      }
     }
 
     // Prune orphaned power-ups whose tile has dropped into the chasm (zero floating air relics!)
     const validSoloOrbs = this.activeOrbs.filter((orb) => {
       const t = this.arena.getTileAt(orb.x, orb.z);
-      const stillSupported = Boolean(t && (t.phase === 'intact' || t.phase === 'warning'));
+      const stillSupported = Boolean(
+        t && (t.phase === 'intact' || t.phase === 'cracked' || t.phase === 'shaking')
+      );
       if (!stillSupported) {
         this.particles.emitPickupBurst(orb.x, 1.0, orb.z, POWERUP_META[orb.type].color);
       }
@@ -1682,7 +2023,7 @@ export class SkycrashEngine {
       const ringList = this.arena.ringTiles.get(ringToDrop) ?? [];
       const nextDrops = { ...nextState.tileDrops };
       ringList.forEach((tile, idx) => {
-        const stagger = (idx % 6) * 140 + Math.random() * 220;
+        const stagger = (idx % 6) * 180 + Math.random() * 260;
         const warnAt = nowEpoch + stagger;
         nextDrops[tile.key] = {
           warnAt,
@@ -1696,18 +2037,44 @@ export class SkycrashEngine {
         shrinkRingIndex: this.currentShrinkRing,
       };
       this.shrinkWarningText =
-        ringToDrop === 1 ? 'FINAL RING — SUDDEN DEATH!' : `RING ${ringToDrop} COLLAPSING!`;
+        ringToDrop === 1 ? 'FINAL RING — SUDDEN DEATH!' : `RING ${ringToDrop} CRACKING!`;
       dirty = true;
     }
 
-    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - SHRINK_INTERVAL_MS + 4400) {
+    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - SHRINK_INTERVAL_MS + 5200) {
       this.shrinkWarningText = null;
+    }
+
+    // Clear expired arenaEvent or spawn a new synced tactical mid-round event
+    if (nextState.arenaEvent && nowEpoch >= nextState.arenaEvent.expiresAtEpoch) {
+      nextState = { ...nextState, arenaEvent: null };
+      this.arenaEvents.setEvent(null);
+      dirty = true;
+    }
+    if (nowEpoch >= this.nextArenaEventAtEpoch) {
+      this.nextArenaEventAtEpoch = nowEpoch + ARENA_EVENT_INTERVAL_MS;
+      const gen = this.generateArenaEvent(nowEpoch);
+      if (gen) {
+        this.arenaEvents.setEvent(gen.event);
+        const meta = ARENA_EVENT_META[gen.event.type];
+        this.audio.playEventChime();
+        this.showActionCallout(meta.label, meta.color, meta.subtitle, 2400);
+        nextState = {
+          ...nextState,
+          arenaEvent: gen.event,
+          powerUps:
+            gen.bonusOrbs.length > 0
+              ? [...nextState.powerUps, ...gen.bonusOrbs]
+              : nextState.powerUps,
+        };
+        dirty = true;
+      }
     }
 
     // Prune orphaned power-ups whose underlying tile has dropped
     const supportedMpOrbs = nextState.powerUps.filter((orb) => {
       const t = this.arena.getTileAt(orb.x, orb.z);
-      return Boolean(t && (t.phase === 'intact' || t.phase === 'warning'));
+      return Boolean(t && (t.phase === 'intact' || t.phase === 'cracked' || t.phase === 'shaking'));
     });
     if (supportedMpOrbs.length !== nextState.powerUps.length) {
       nextState = { ...nextState, powerUps: supportedMpOrbs };
@@ -1733,9 +2100,9 @@ export class SkycrashEngine {
   }
 
   private getShrinkPhaseLabel(): string {
-    if (this.currentShrinkRing >= ARENA_RINGS) return 'Opening Skirmish';
-    if (this.currentShrinkRing >= 5) return 'Outer Rings Falling';
-    if (this.currentShrinkRing >= 2) return 'Arena Shrinking';
+    if (this.currentShrinkRing >= ARENA_RINGS) return 'Tactical Opening';
+    if (this.currentShrinkRing >= 7) return 'Outer Rings Cracking';
+    if (this.currentShrinkRing >= 3) return 'Arena Shrinking';
     return 'Sudden Death!';
   }
 
@@ -1836,33 +2203,58 @@ export class SkycrashEngine {
     const localInput = this.input.sample();
     const localCraft = this.crafts.get(this.localPlayerId);
 
-    // 3. Step local craft inside walled stadium
+    // 3. Step local craft inside 1.5x curved-corner stadium
     if (localCraft) {
       if (allowControls && localInput.usePowerUp && localCraft.heldPowerUp) {
         this.activatePowerUp(localCraft, nowPerf);
+      } else if (allowControls && localInput.usePowerUp && !localCraft.heldPowerUp) {
+        // Shift/E with no orb triggers Quick Flip Power-Strike Dash!
+        localInput.quickFlip = true;
       }
-      stepSkyballCraft(localCraft, localInput, dt, nowPerf, allowControls);
+
+      const stepRes = stepSkyballCraft(localCraft, localInput, dt, nowPerf, allowControls);
+      if (stepRes.flipTriggered) {
+        this.audio.playPowerStrike();
+        this.particles.spawnShockwaveRing(localCraft.x, localCraft.y, localCraft.z, '#fbbf24', 4.4);
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.25);
+      }
       this.audio.setBoostActive(
         allowControls && localCraft.boosting,
         isSuperBoostActive(localCraft, nowPerf)
       );
     }
 
-    // 4. Solo mode: step smart soccer bots + pairwise collisions + authoritative ball
+    // 4. Solo mode: step 3-role soccer bots + boost pads + pairwise collisions + authoritative ball
     if (this.mode === 'solo') {
       const allCrafts = Array.from(this.crafts.values());
       for (const [id, brain] of this.skyballBots.entries()) {
         const bot = this.crafts.get(id);
         if (!bot) continue;
         const team = this.teamById.get(id) ?? 'orange';
-        const botInput = brain.computeInput(bot, team, this.ball, this.activeOrbs, nowPerf);
+        const botInput = brain.computeInput(
+          bot,
+          team,
+          this.ball,
+          this.activeOrbs,
+          nowPerf,
+          this.boostPadRespawns,
+          nowEpoch
+        );
         if (allowControls && botInput.usePowerUp && bot.heldPowerUp) {
           this.activatePowerUp(bot, nowPerf);
         }
-        stepSkyballCraft(bot, botInput, dt, nowPerf, allowControls);
+        const bRes = stepSkyballCraft(bot, botInput, dt, nowPerf, allowControls);
+        if (bRes.flipTriggered) {
+          this.particles.spawnShockwaveRing(bot.x, bot.y, bot.z, '#fbbf24', 3.8);
+        }
       }
 
       if (allowControls) {
+        // 14 Respawning Boost Pads
+        for (const craft of allCrafts) {
+          this.checkSkyballBoostPads(craft, nowPerf, nowEpoch);
+        }
+
         // Craft-to-craft bumps
         for (let i = 0; i < allCrafts.length; i++) {
           for (let j = i + 1; j < allCrafts.length; j++) {
@@ -1870,7 +2262,6 @@ export class SkycrashEngine {
             const b = allCrafts[j];
             const col = resolveSoloPairCollision(a, b, nowPerf);
             if (col.occurred) {
-              // Keep damage gentle in SKYBALL so it stays about bumping off the ball
               a.damage = Math.min(45, a.damage);
               b.damage = Math.min(45, b.damage);
               const colorA = this.profiles.get(a.id)?.color ?? '#00e5ff';
@@ -1884,30 +2275,16 @@ export class SkycrashEngine {
           }
         }
 
-        // Craft-to-ball collisions
+        // Craft-to-ball collisions + Mega Save & Power-Strike detection
         if (!celebratingGoal) {
           for (const craft of allCrafts) {
             const team = this.teamById.get(craft.id) ?? 'cyan';
+            const preVz = this.ball.vz;
+            const preZ = this.ball.z;
+            const preX = this.ball.x;
             const hit = resolveCraftBallCollision(craft, team, this.ball, nowPerf, true);
             if (hit.hit) {
-              const col = TEAM_COLORS[team].hex;
-              this.particles.emitCollisionSparks(
-                hit.hitX,
-                hit.hitY,
-                hit.hitZ,
-                col,
-                '#ffffff',
-                hit.powerShot ? 1.35 : 0.7
-              );
-              if (hit.powerShot) {
-                this.particles.spawnShockwaveRing(hit.hitX, Math.max(0.5, hit.hitY * 0.5), hit.hitZ, col, 6.5);
-              }
-              if (craft.id === this.localPlayerId || hit.powerShot) {
-                this.audio.playBallKick(hit.powerShot);
-              }
-              if (craft.id === this.localPlayerId) {
-                this.shakeTrauma = Math.min(1, this.shakeTrauma + (hit.powerShot ? 0.52 : 0.2));
-              }
+              this.handleBallImpactEffects(craft.id, team, hit, preX, preZ, preVz, nowPerf);
             }
           }
         }
@@ -1920,7 +2297,6 @@ export class SkycrashEngine {
         }
       }
 
-      // Step authoritative ball & director
       if (this.phase === 'playing') {
         this.stepAuthoritativeSkyballDirector(dt, nowEpoch, celebratingGoal, inKickoffFreeze);
       }
@@ -1949,8 +2325,10 @@ export class SkycrashEngine {
         }
       }
 
-      // Local collisions with remote crafts & ball
       if (allowControls && localCraft) {
+        // Local boost pad pickup
+        this.checkSkyballBoostPads(localCraft, nowPerf, nowEpoch);
+
         for (const [otherId, other] of this.crafts.entries()) {
           if (otherId === this.localPlayerId) continue;
           const lastHit = this.lastLocalRemoteHitAt.get(otherId) ?? 0;
@@ -1970,34 +2348,24 @@ export class SkycrashEngine {
         if (!celebratingGoal && !inKickoffFreeze) {
           const myTeam = this.teamById.get(this.localPlayerId) ?? 'cyan';
           if (this.isHost) {
-            // Host resolves ball hits for all crafts directly
             for (const craft of this.crafts.values()) {
               const team = this.teamById.get(craft.id) ?? 'cyan';
+              const preVz = this.ball.vz;
+              const preZ = this.ball.z;
+              const preX = this.ball.x;
               const hit = resolveCraftBallCollision(craft, team, this.ball, nowPerf, true);
               if (hit.hit) {
-                const col = TEAM_COLORS[team].hex;
-                this.particles.emitCollisionSparks(hit.hitX, hit.hitY, hit.hitZ, col, '#ffffff', hit.powerShot ? 1.35 : 0.7);
-                if (hit.powerShot) {
-                  this.particles.spawnShockwaveRing(hit.hitX, Math.max(0.5, hit.hitY * 0.5), hit.hitZ, col, 6.5);
-                }
-                this.audio.playBallKick(hit.powerShot);
-                if (craft.id === this.localPlayerId) {
-                  this.shakeTrauma = Math.min(1, this.shakeTrauma + (hit.powerShot ? 0.52 : 0.2));
-                }
+                this.handleBallImpactEffects(craft.id, team, hit, preX, preZ, preVz, nowPerf);
               }
             }
           } else if (nowPerf - this.lastBallHitLocalAt > 95) {
-            // Non-host sends snappy ball_kick impulse to host + gives instant local audio/sparks
+            const preVz = this.ball.vz;
+            const preZ = this.ball.z;
+            const preX = this.ball.x;
             const hit = resolveCraftBallCollision(localCraft, myTeam, this.ball, nowPerf, true);
             if (hit.hit) {
               this.lastBallHitLocalAt = nowPerf;
-              const col = TEAM_COLORS[myTeam].hex;
-              this.particles.emitCollisionSparks(hit.hitX, hit.hitY, hit.hitZ, col, '#ffffff', hit.powerShot ? 1.35 : 0.7);
-              if (hit.powerShot) {
-                this.particles.spawnShockwaveRing(hit.hitX, Math.max(0.5, hit.hitY * 0.5), hit.hitZ, col, 6.5);
-              }
-              this.audio.playBallKick(hit.powerShot);
-              this.shakeTrauma = Math.min(1, this.shakeTrauma + (hit.powerShot ? 0.52 : 0.2));
+              this.handleBallImpactEffects(this.localPlayerId, myTeam, hit, preX, preZ, preVz, nowPerf);
               if (this.sharedMatchState?.hostId) {
                 this.callbacks.onSendEvent({
                   kind: 'ball_kick',
@@ -2019,7 +2387,6 @@ export class SkycrashEngine {
         }
       }
 
-      // Broadcast local pose at 20 Hz
       if (localCraft && nowPerf - this.lastPoseBroadcast >= POSE_BROADCAST_INTERVAL_MS) {
         this.lastPoseBroadcast = nowPerf;
         this.callbacks.onSendPose({
@@ -2047,7 +2414,6 @@ export class SkycrashEngine {
         if (this.phase === 'playing') {
           this.stepAuthoritativeSkyballDirector(dt, nowEpoch, celebratingGoal, inKickoffFreeze);
         }
-        // Broadcast compact 20 Hz ball tuple to all peers
         if (nowPerf - this.lastBallBroadcast >= POSE_BROADCAST_INTERVAL_MS) {
           this.lastBallBroadcast = nowPerf;
           this.callbacks.onSendBallSync(packBallTuple(this.ball, nowEpoch));
@@ -2055,6 +2421,116 @@ export class SkycrashEngine {
       } else {
         this.ballInterpolator.sample(this.ball, nowPerf);
       }
+    }
+  }
+
+  private checkSkyballBoostPads(craft: CraftKinematics, nowPerf: number, nowEpoch: number): void {
+    if (craft.stamina >= 99.5) return;
+    for (const pad of SKYBALL_BOOST_PADS) {
+      if ((this.boostPadRespawns[pad.id] ?? 0) > nowEpoch) continue;
+      const dx = craft.x - pad.x;
+      const dz = craft.z - pad.z;
+      if (dx * dx + dz * dz <= pad.radius * pad.radius) {
+        craft.stamina = Math.min(100, craft.stamina + pad.amount);
+        this.particles.emitPickupBurst(pad.x, pad.isBig ? 1.3 : 0.4, pad.z, '#fbbf24');
+        if (craft.id === this.localPlayerId) {
+          this.audio.playPowerUpPickup();
+        }
+        if (this.mode === 'solo' || this.isHost) {
+          const nextRespawns = { ...this.boostPadRespawns, [pad.id]: nowEpoch + pad.respawnMs };
+          this.boostPadRespawns = nextRespawns;
+          if (this.mode === 'multiplayer' && this.sharedMatchState) {
+            this.publishHostState({ ...this.sharedMatchState, boostPadRespawns: nextRespawns });
+          }
+        } else if (this.sharedMatchState?.hostId) {
+          const prevClaim = this.pendingBoostPadClaims.get(pad.id) ?? 0;
+          if (nowPerf - prevClaim > 600) {
+            this.pendingBoostPadClaims.set(pad.id, nowPerf);
+            this.boostPadRespawns[pad.id] = nowEpoch + pad.respawnMs;
+            this.callbacks.onSendEvent({
+              kind: 'boost_pad_claim',
+              targetId: this.sharedMatchState.hostId,
+              padId: pad.id,
+              playerId: craft.id,
+            });
+          }
+        }
+        return;
+      }
+    }
+  }
+
+  private handleBallImpactEffects(
+    strikerId: string,
+    team: TeamId,
+    hit: {
+      powerShot: boolean;
+      isPowerStrike: boolean;
+      hitX: number;
+      hitY: number;
+      hitZ: number;
+    },
+    preX: number,
+    preZ: number,
+    preVz: number,
+    nowPerf: number
+  ): void {
+    const col = TEAM_COLORS[team].hex;
+    this.particles.emitCollisionSparks(
+      hit.hitX,
+      hit.hitY,
+      hit.hitZ,
+      col,
+      '#ffffff',
+      hit.isPowerStrike ? 1.65 : hit.powerShot ? 1.35 : 0.7
+    );
+    if (hit.powerShot) {
+      this.particles.spawnShockwaveRing(
+        hit.hitX,
+        Math.max(0.5, hit.hitY * 0.5),
+        hit.hitZ,
+        hit.isPowerStrike ? '#fbbf24' : col,
+        hit.isPowerStrike ? 8.5 : 6.5
+      );
+    }
+
+    if (hit.isPowerStrike) {
+      this.lastPowerStrikeTouchId = strikerId;
+      this.lastPowerStrikeTouchAt = nowPerf;
+    }
+
+    // Mega Save detection: ball was rocketing toward striker's own goal mouth and got cleared away!
+    const threatenedCyanNet =
+      team === 'cyan' &&
+      preZ < -SKYBALL_HALF_L * 0.5 &&
+      preVz < -13 &&
+      Math.abs(preX) < 16.5 &&
+      this.ball.vz > -2;
+    const threatenedOrangeNet =
+      team === 'orange' &&
+      preZ > SKYBALL_HALF_L * 0.5 &&
+      preVz > 13 &&
+      Math.abs(preX) < 16.5 &&
+      this.ball.vz < 2;
+
+    if (threatenedCyanNet || threatenedOrangeNet) {
+      this.saveCounts.set(strikerId, (this.saveCounts.get(strikerId) ?? 0) + 1);
+      this.audio.playSaveChime();
+      const saverName = this.profiles.get(strikerId)?.nickname ?? 'Keeper';
+      this.showActionCallout('MEGA SAVE!', col, `${saverName} denied the shot!`, 1900);
+    } else if (hit.isPowerStrike && strikerId === this.localPlayerId) {
+      this.audio.playPowerStrike();
+      this.hitStopUntilPerf = Math.max(this.hitStopUntilPerf, nowPerf + 45);
+      this.showActionCallout('POWER STRIKE!', '#fbbf24', 'Supersonic Flip Shot!', 1400);
+    } else if (strikerId === this.localPlayerId || hit.powerShot) {
+      this.audio.playBallKick(hit.powerShot);
+    }
+
+    if (strikerId === this.localPlayerId) {
+      this.shakeTrauma = Math.min(
+        1,
+        this.shakeTrauma + (hit.isPowerStrike ? 0.7 : hit.powerShot ? 0.5 : 0.2)
+      );
     }
   }
 
@@ -2067,6 +2543,7 @@ export class SkycrashEngine {
     // End celebration -> either finish overtime win or launch 3-2-1 kickoff reset!
     if (this.skyballGoalCelebrateUntil > 0 && nowEpoch >= this.skyballGoalCelebrateUntil) {
       this.skyballGoalCelebrateUntil = 0;
+      this.goalSlowMoUntilEpoch = 0;
       this.skyballGoalBanner = null;
 
       if (this.skyballPendingOvertimeWin) {
@@ -2101,12 +2578,12 @@ export class SkycrashEngine {
         this.audio.playBallKick(false);
       }
       if (ballRes.scoredBy && !celebratingGoal) {
-        this.handleSkyballGoal(ballRes.scoredBy, nowEpoch);
+        this.handleSkyballGoal(ballRes.scoredBy, nowEpoch, ballRes.isTopCorner);
         return;
       }
     }
 
-    // Spawn stadium power-ups on boost pads
+    // Spawn stadium power-ups on midfield pads
     if (
       !celebratingGoal &&
       nowEpoch >= this.nextPowerUpAtEpoch &&
@@ -2136,7 +2613,7 @@ export class SkycrashEngine {
       }
     }
 
-    // Regulation 3:00 timer expiry check
+    // Regulation timer expiry check (5m / 7m) -> Overtime on tie!
     if (!celebratingGoal && !inKickoffFreeze && !this.skyballOvertime) {
       const remMs = this.getSkyballTimeRemainingMs(nowEpoch);
       if (remMs <= 0) {
@@ -2145,7 +2622,6 @@ export class SkycrashEngine {
             this.skyballScore.cyan > this.skyballScore.orange ? 'cyan' : 'orange';
           this.finishSkyballMatch(winner);
         } else {
-          // Tied at 0:00 -> SUDDEN-DEATH OVERTIME!
           this.skyballOvertime = true;
           this.skyballClockMsRemaining = 0;
           this.skyballClockAnchorEpoch = 0;
@@ -2154,6 +2630,7 @@ export class SkycrashEngine {
           this.lastCountdownBeep = -1;
           this.resetSkyballPositionsForKickoff();
           this.audio.playGoalHorn();
+          this.showActionCallout('OVERTIME!', '#fbbf24', 'Next Goal Wins!', 2600);
 
           if (this.mode === 'multiplayer' && this.sharedMatchState) {
             this.publishHostState({
@@ -2170,7 +2647,7 @@ export class SkycrashEngine {
     }
   }
 
-  private handleSkyballGoal(scoringTeam: TeamId, nowEpoch: number): void {
+  private handleSkyballGoal(scoringTeam: TeamId, nowEpoch: number, isTopCorner = false): void {
     // Pause regulation clock cleanly
     this.skyballClockMsRemaining = this.getSkyballTimeRemainingMs(nowEpoch);
     this.skyballClockAnchorEpoch = 0;
@@ -2194,18 +2671,32 @@ export class SkycrashEngine {
       : touchProfile?.nickname ?? TEAM_COLORS[scoringTeam].name;
     const scorerColor = TEAM_COLORS[scoringTeam].hex;
 
-    const celebDuration = this.skyballOvertime ? 1900 : SKYBALL_GOAL_CELEBRATION_MS;
+    const wasPowerStrike =
+      !isOwnGoal &&
+      touchId === this.lastPowerStrikeTouchId &&
+      performance.now() - this.lastPowerStrikeTouchAt < 3500;
+    const callout = isOwnGoal
+      ? undefined
+      : isTopCorner
+        ? 'TOP CORNER!'
+        : wasPowerStrike
+          ? 'POWER STRIKE!'
+          : undefined;
+
+    const celebDuration = this.skyballOvertime ? 2300 : SKYBALL_GOAL_CELEBRATION_MS;
     this.skyballGoalCelebrateUntil = nowEpoch + celebDuration;
+    this.goalSlowMoUntilEpoch = nowEpoch + 2000; // Dramatic 2-second slow-mo goal replay camera!
+    this.lastGoalSpot.set(this.ball.x, Math.max(1.8, this.ball.y), this.ball.z);
     this.skyballPendingOvertimeWin = this.skyballOvertime ? scoringTeam : null;
     this.skyballGoalBanner = {
       scoringTeam,
       scorerName,
       scorerColor,
       isOwnGoal,
+      callout,
       expiresAtEpoch: this.skyballGoalCelebrateUntil,
     };
 
-    // Massive 3D Goal Explosion + Stadium Horn!
     this.particles.emitGoalExplosion(this.ball.x, this.ball.y, this.ball.z, scorerColor);
     this.audio.playGoalHorn();
     this.shakeTrauma = 1.0;
@@ -2215,10 +2706,10 @@ export class SkycrashEngine {
       const dx = craft.x - this.ball.x;
       const dz = craft.z - this.ball.z;
       const dist = Math.hypot(dx, dz) || 1;
-      const push = Math.max(6, 28 - dist * 0.4);
+      const push = Math.max(6, 30 - dist * 0.35);
       craft.vx += (dx / dist) * push;
       craft.vz += (dz / dist) * push;
-      craft.vy = Math.max(craft.vy, 6);
+      craft.vy = Math.max(craft.vy, 7);
     }
 
     if (this.mode === 'multiplayer' && this.sharedMatchState) {
@@ -2231,9 +2722,12 @@ export class SkycrashEngine {
       });
       const nextKills: Record<string, number> = {};
       for (const [k, v] of this.killCounts.entries()) nextKills[k] = v;
+      const nextSaves: Record<string, number> = {};
+      for (const [k, v] of this.saveCounts.entries()) nextSaves[k] = v;
       this.publishHostState({
         ...this.sharedMatchState,
         killCounts: nextKills,
+        saveCounts: nextSaves,
         skyballScore: { ...this.skyballScore },
         skyballClockMsRemaining: this.skyballClockMsRemaining,
         skyballClockAnchorEpoch: 0,
@@ -2269,15 +2763,23 @@ export class SkycrashEngine {
         team,
         placement: won ? 1 : 2,
         knockouts: this.killCounts.get(p.id) ?? 0,
+        saves: this.saveCounts.get(p.id) ?? 0,
+        survivalSec: 0,
         totalWins: winsMap.get(p.id) ?? 0,
         alive: won,
       };
     });
-    rows.sort((a, b) => a.placement - b.placement || b.knockouts - a.knockouts);
+    rows.sort(
+      (a, b) =>
+        a.placement - b.placement ||
+        b.knockouts - a.knockouts ||
+        b.saves - a.saves
+    );
 
     const mvp = rows[0];
     this.winnerId = mvp?.id ?? null;
     this.scoreboard = rows;
+    this.mvpHighlights = this.buildMvpHighlights(rows, 'skyball');
     this.phase = 'gameover';
     this.audio.setBoostActive(false);
     this.audio.playVictory();
@@ -2285,13 +2787,17 @@ export class SkycrashEngine {
     if (this.mode === 'multiplayer' && this.sharedMatchState) {
       const nextWins: Record<string, number> = {};
       for (const [k, v] of winsMap.entries()) nextWins[k] = v;
+      const nextSaves: Record<string, number> = {};
+      for (const [k, v] of this.saveCounts.entries()) nextSaves[k] = v;
       this.publishHostState({
         ...this.sharedMatchState,
         phase: 'gameover',
         winnerId: this.winnerId,
         winningTeam: winTeam,
+        saveCounts: nextSaves,
         totalWins: nextWins,
         scoreboard: rows,
+        mvpHighlights: this.mvpHighlights,
         skyballScore: { ...this.skyballScore },
         skyballGoalBanner: null,
       });
@@ -2302,7 +2808,7 @@ export class SkycrashEngine {
   private renderUpdate(dt: number, nowPerf: number, nowEpoch: number): void {
     this.skybox.update(dt, this.elapsedSec);
     if (this.activeGameMode === 'skyball' && this.mode !== 'lobby') {
-      this.stadium.update(this.elapsedSec);
+      this.stadium.update(this.elapsedSec, this.boostPadRespawns, nowEpoch);
       this.ballVisual.update(this.ball, dt, this.elapsedSec);
       const ballSpeed = Math.hypot(this.ball.vx, this.ball.vy, this.ball.vz);
       if (ballSpeed > 15 && Math.random() < 0.72) {
@@ -2316,6 +2822,7 @@ export class SkycrashEngine {
       }
     } else {
       this.arena.update(dt, nowEpoch, this.elapsedSec);
+      this.arenaEvents.update(dt, this.elapsedSec, nowEpoch);
     }
     this.particles.update(dt);
 
@@ -2394,16 +2901,21 @@ export class SkycrashEngine {
       }
     }
 
-    // Update gameplay or spectator camera
-    this.updateMatchCamera(dt, nowPerf);
+    // Update gameplay, Ball-Cam, slow-mo celebration, or spectator camera
+    this.updateMatchCamera(dt, nowPerf, nowEpoch);
   }
 
-  private updateMatchCamera(dt: number, nowPerf: number): void {
+  private updateMatchCamera(dt: number, nowPerf: number, nowEpoch: number): void {
     const local = this.crafts.get(this.localPlayerId);
     const desiredPos = this.desiredCamPos;
     const desiredLook = this.desiredCamLook;
     const baseFov = this.getBaseFov();
     let targetFov = baseFov;
+
+    const inGoalSlowMo =
+      this.activeGameMode === 'skyball' &&
+      this.phase === 'playing' &&
+      nowEpoch < this.goalSlowMoUntilEpoch;
 
     if (this.phase === 'gameover') {
       const winner = this.winnerId ? this.crafts.get(this.winnerId) : null;
@@ -2411,53 +2923,75 @@ export class SkycrashEngine {
       const wy = winner ? Math.max(0.5, winner.y) : 1;
       const wz = winner ? winner.z : 0;
       const orbitAngle = this.elapsedSec * 0.45;
-      desiredPos.set(wx + Math.cos(orbitAngle) * 16, wy + 8.5, wz + Math.sin(orbitAngle) * 16);
+      desiredPos.set(wx + Math.cos(orbitAngle) * 18, wy + 9.5, wz + Math.sin(orbitAngle) * 18);
       desiredLook.set(wx, wy + 0.8, wz);
+    } else if (inGoalSlowMo) {
+      // Dramatic slow-mo zoomed goal celebration camera!
+      const gx = this.lastGoalSpot.x;
+      const gy = this.lastGoalSpot.y;
+      const gz = this.lastGoalSpot.z;
+      const dirToPitch = gz >= 0 ? -1 : 1;
+      const sway = Math.sin(this.elapsedSec * 1.4) * 8.0;
+      desiredPos.set(gx * 0.5 + sway, gy + 7.5, gz + dirToPitch * 22.0);
+      desiredLook.set(gx, gy + 1.0, gz);
+      targetFov = baseFov - 8;
     } else if (local && local.alive) {
       const bx = Math.sin(local.yaw);
       const bz = Math.cos(local.yaw);
       const superBoost = isSuperBoostActive(local, nowPerf);
 
-      const distBack = superBoost ? 12.8 : local.boosting ? 12.0 : 11.2;
-      const height = this.activeGameMode === 'skyball' ? 6.1 : 5.4;
+      const distBack = superBoost ? 13.6 : local.boosting ? 12.6 : 11.8;
+      const height = this.activeGameMode === 'skyball' ? 6.6 : 5.8;
 
-      desiredPos.set(
-        local.x + bx * distBack - local.vx * 0.06,
-        Math.max(1.8, local.y) + height,
-        local.z + bz * distBack - local.vz * 0.06
-      );
-
-      if (this.activeGameMode === 'skyball') {
-        // Subtle 28% ball-tracking blend gives clear pitch & aerial ball visibility while steering smoothly!
-        const forwardLookX = local.x - bx * 6.5 + local.vx * 0.08;
-        const forwardLookZ = local.z - bz * 6.5 + local.vz * 0.08;
-        desiredLook.set(
-          forwardLookX * 0.72 + this.ball.x * 0.28,
-          Math.max(0.8, local.y + 1.8) * 0.75 + this.ball.y * 0.25,
-          forwardLookZ * 0.72 + this.ball.z * 0.28
-        );
+      if (this.activeGameMode === 'skyball' && this.ballCamEnabled) {
+        // True Rocket-League Ball-Cam: camera orbits smoothly behind craft aimed right at the ball!
+        const toBallX = this.ball.x - local.x;
+        const toBallZ = this.ball.z - local.z;
+        const distHoriz = Math.hypot(toBallX, toBallZ);
+        if (distHoriz > 1.8) {
+          const nx = toBallX / distHoriz;
+          const nz = toBallZ / distHoriz;
+          desiredPos.set(
+            local.x - nx * (distBack + 1.4),
+            Math.max(2.6, local.y + height + Math.min(2.6, this.ball.y * 0.12)),
+            local.z - nz * (distBack + 1.4)
+          );
+          desiredLook.set(
+            this.ball.x * 0.76 + local.x * 0.24,
+            Math.max(1.2, this.ball.y * 0.72 + (local.y + 1.4) * 0.28),
+            this.ball.z * 0.76 + local.z * 0.24
+          );
+        } else {
+          desiredPos.set(local.x + bx * distBack, Math.max(2.2, local.y) + height, local.z + bz * distBack);
+          desiredLook.set(this.ball.x, Math.max(1.4, this.ball.y), this.ball.z);
+        }
       } else {
+        desiredPos.set(
+          local.x + bx * distBack - local.vx * 0.06,
+          Math.max(1.8, local.y) + height,
+          local.z + bz * distBack - local.vz * 0.06
+        );
         desiredLook.set(
-          local.x - bx * 6.2 + local.vx * 0.09,
+          local.x - bx * 6.4 + local.vx * 0.09,
           Math.max(-1.5, local.y) + 2.55,
-          local.z - bz * 6.2 + local.vz * 0.09
+          local.z - bz * 6.4 + local.vz * 0.09
         );
       }
 
       targetFov = baseFov + (superBoost ? 15 : local.boosting ? 10 : 0);
     } else {
-      // Overhead spectator camera (wide orbit or following a survivor/player)
+      // Overhead spectator camera (wide orbit or smoothly following a live player)
       const target = this.spectateTargetId ? this.crafts.get(this.spectateTargetId) : null;
       if (target && target.alive) {
         const bx = Math.sin(target.yaw);
         const bz = Math.cos(target.yaw);
-        desiredPos.set(target.x + bx * 12.5, Math.max(2, target.y) + 8.0, target.z + bz * 12.5);
+        desiredPos.set(target.x + bx * 13.5, Math.max(2, target.y) + 8.6, target.z + bz * 13.5);
         desiredLook.set(target.x, Math.max(-1, target.y) + 1.0, target.z);
       } else {
         this.spectateTargetId = null;
-        const orbitAngle = this.elapsedSec * 0.2;
-        const orbitR = this.activeGameMode === 'skyball' ? 42 : 38;
-        desiredPos.set(Math.cos(orbitAngle) * orbitR, 28, Math.sin(orbitAngle) * orbitR);
+        const orbitAngle = this.elapsedSec * 0.18;
+        const orbitR = this.activeGameMode === 'skyball' ? 62 : 54;
+        desiredPos.set(Math.cos(orbitAngle) * orbitR, 38, Math.sin(orbitAngle) * orbitR);
         desiredLook.set(0, this.activeGameMode === 'skyball' ? 1.5 : -0.5, 0);
       }
       targetFov = baseFov - 2;
@@ -2484,6 +3018,24 @@ export class SkycrashEngine {
     }
 
     this.camera.lookAt(this.camLook);
+
+    // Compute Off-Screen Directional Ball Arrow for SKYBALL (especially helpful in Car-Cam!)
+    if (this.activeGameMode === 'skyball' && this.phase === 'playing' && local && local.alive) {
+      this.camera.updateMatrixWorld();
+      this.scratchProj.set(this.ball.x, this.ball.y, this.ball.z).project(this.camera);
+      const behind = this.scratchProj.z > 1.0;
+      const sx = behind ? -this.scratchProj.x : this.scratchProj.x;
+      const sy = behind ? -this.scratchProj.y : this.scratchProj.y;
+      const offScreen = behind || Math.abs(sx) > 0.86 || Math.abs(sy) > 0.84;
+      const dist = Math.round(Math.hypot(this.ball.x - local.x, this.ball.z - local.z));
+      this.ballIndicator = {
+        visible: offScreen,
+        angleRad: Math.atan2(-sy, sx), // screen space (+Y is down in CSS)
+        distance: dist,
+      };
+    } else {
+      this.ballIndicator = { visible: false, angleRad: 0, distance: 0 };
+    }
   }
 
   private emitHudNow(): void {
@@ -2518,6 +3070,20 @@ export class SkycrashEngine {
         ? this.skyballGoalBanner
         : null;
 
+    const activeCallout =
+      this.actionCallout && this.actionCallout.expiresAtEpoch > nowEpoch
+        ? this.actionCallout
+        : null;
+
+    const activeEvt = this.arenaEvents.getActiveEvent();
+    const activeEvtMeta =
+      activeEvt && activeEvt.expiresAtEpoch > nowEpoch
+        ? ARENA_EVENT_META[activeEvt.type]
+        : null;
+
+    const localDmg = local ? Math.round(local.damage) : 0;
+    const specDmg = specCraft ? Math.round(specCraft.damage) : 0;
+
     const snapshot: HudSnapshot = {
       gameMode: this.activeGameMode,
       phase: this.phase,
@@ -2529,7 +3095,8 @@ export class SkycrashEngine {
       mapBadgeColor: mapDef.badgeColor,
       vehicleLabel: mapDef.vehicleLabel,
       stamina: local ? local.stamina : 0,
-      damage: local ? Math.round(local.damage) : 0,
+      damage: localDmg,
+      stability: computeStability(localDmg),
       boosting: local ? local.boosting : false,
       heldPowerUp: local ? local.heldPowerUp : null,
       superBoostRemaining: local ? Math.max(0, (local.superBoostUntil - nowPerf) / 1000) : 0,
@@ -2540,6 +3107,10 @@ export class SkycrashEngine {
       recoveryCooldownRemaining: local
         ? Math.max(0, (local.recoveryCooldownUntil - nowPerf) / 1000)
         : 0,
+      flipReady: local ? isFlipReady(local, nowPerf) : false,
+      flipCooldownRemaining: local
+        ? Math.max(0, (local.flipCooldownUntil - nowPerf) / 1000)
+        : 0,
       aliveCount,
       totalCount: allCrafts.length,
       localAlive: local ? local.alive : false,
@@ -2547,9 +3118,15 @@ export class SkycrashEngine {
       localTeam: this.teamById.get(this.localPlayerId) ?? null,
       spectatingName: specProfile ? specProfile.nickname : null,
       spectatingColor: specProfile ? specProfile.color : null,
-      spectatingDamage: specCraft ? Math.round(specCraft.damage) : 0,
+      spectatingDamage: specDmg,
+      spectatingStability: computeStability(specDmg),
+      spectatingKnockouts: this.spectateTargetId
+        ? (this.killCounts.get(this.spectateTargetId) ?? 0)
+        : 0,
       shrinkWarningText: this.shrinkWarningText,
       shrinkPhaseLabel: this.getShrinkPhaseLabel(),
+      activeArenaEventLabel: activeEvtMeta ? activeEvtMeta.label : null,
+      activeArenaEventColor: activeEvtMeta ? activeEvtMeta.color : null,
       currentRingRadius: this.currentShrinkRing,
       killFeed: this.killFeed,
       elapsedSeconds:
@@ -2558,7 +3135,10 @@ export class SkycrashEngine {
       skyballScoreOrange: this.skyballScore.orange,
       skyballTimeRemaining: Math.ceil(this.getSkyballTimeRemainingMs(nowEpoch) / 1000),
       skyballOvertime: this.skyballOvertime,
+      ballCamEnabled: this.ballCamEnabled,
+      ballIndicator: this.ballIndicator,
       goalBanner: activeGoalBanner,
+      actionCallout: activeCallout,
       winningTeam: this.winningTeam,
       fps: this.currentFps,
       winnerId: this.winnerId,
@@ -2571,6 +3151,7 @@ export class SkycrashEngine {
           ? TEAM_COLORS[this.winningTeam].hex
           : winnerProfile?.color ?? null,
       scoreboard: this.scoreboard,
+      mvpHighlights: this.mvpHighlights,
     };
 
     this.callbacks.onHudUpdate(snapshot);
@@ -2586,6 +3167,7 @@ export class SkycrashEngine {
     this.clearMatchActors();
     this.previewRig.dispose();
     this.arena.dispose();
+    this.arenaEvents.dispose();
     this.stadium.dispose();
     this.ballVisual.dispose();
     this.skybox.dispose();

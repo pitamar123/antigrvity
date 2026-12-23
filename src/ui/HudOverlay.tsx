@@ -4,15 +4,19 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  Crosshair,
   Eye,
   Flame,
   Gauge,
   Globe,
+  HeartPulse,
   Loader2,
   LogOut,
   Magnet,
+  Navigation,
   Shield,
   ShieldPlus,
+  Sparkles,
   Trophy,
   Users,
   Volume2,
@@ -39,6 +43,7 @@ interface HudOverlayProps {
   quality: QualityTier;
   showFps: boolean;
   onToggleMute: () => void;
+  onToggleBallCam: () => void;
   onCycleQuality: () => void;
   onToggleFps: () => void;
   onSpectatorPrev: () => void;
@@ -52,6 +57,7 @@ function PowerUpIcon({ type, className }: { type: PowerUpType; className?: strin
   if (type === 'super_boost') return <Flame className={className} />;
   if (type === 'heavy_armor') return <ShieldPlus className={className} />;
   if (type === 'anchor') return <Magnet className={className} />;
+  if (type === 'repair') return <HeartPulse className={className} />;
   return <Shield className={className} />;
 }
 
@@ -82,6 +88,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   quality,
   showFps,
   onToggleMute,
+  onToggleBallCam,
   onCycleQuality,
   onToggleFps,
   onSpectatorPrev,
@@ -92,6 +99,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const isSkyball = hud.gameMode === 'skyball';
   const heldMeta = hud.heldPowerUp ? POWERUP_META[hud.heldPowerUp] : null;
   const dmgColor = getDamageColor(hud.damage);
+  const stabilityColor =
+    hud.stability >= 65 ? '#34d399' : hud.stability >= 35 ? '#fbbf24' : '#fb7185';
   const dangerDamage = !isSkyball && hud.damage >= 100;
   const fpsColor =
     hud.fps >= 50 ? 'text-emerald-300' : hud.fps >= 30 ? 'text-amber-300' : 'text-rose-300';
@@ -101,11 +110,16 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     hud.heavyArmorRemaining > 0 ||
     hud.anchorRemaining > 0;
 
+  // Off-screen directional ball arrow screen-edge position
+  const indicatorAngleDeg = (hud.ballIndicator.angleRad * 180) / Math.PI + 90;
+  const indicatorLeftPct = 50 + Math.cos(hud.ballIndicator.angleRad) * 41;
+  const indicatorTopPct = 50 + Math.sin(hud.ballIndicator.angleRad) * 37;
+
   return (
     <div className="safe-pad pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
       {/* Top Bar */}
       <div className="flex items-start justify-between gap-2 sm:gap-4">
-        {/* Top-Left: Alive Count / Map + Phase Badge / Mobile Damage % / Optional FPS */}
+        {/* Top-Left: Alive Count / Ball-Cam Toggle / Map + Phase Badge / Mobile Damage % / Optional FPS */}
         <div className="flex flex-wrap items-center gap-2">
           {!isSkyball ? (
             <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#111622]/76 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
@@ -119,32 +133,59 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </span>
             </div>
           ) : (
-            <div className="flex items-center gap-2 rounded-xl border border-cyan-300/30 bg-[#111622]/78 px-3 py-2 backdrop-blur-md">
-              <Trophy className="h-4 w-4 text-cyan-300" />
-              <span className="font-display text-xs font-extrabold tracking-wider text-white uppercase">
-                SKYBALL
-              </span>
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              <div className="flex items-center gap-2 rounded-xl border border-cyan-300/30 bg-[#111622]/78 px-3 py-2 backdrop-blur-md">
+                <Trophy className="h-4 w-4 text-cyan-300" />
+                <span className="font-display text-xs font-extrabold tracking-wider text-white uppercase">
+                  SKYBALL
+                </span>
+              </div>
+              {hud.localAlive && (
+                <button
+                  type="button"
+                  onClick={onToggleBallCam}
+                  title="Toggle Ball-Cam (C or Tab)"
+                  className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-extrabold tracking-wider uppercase backdrop-blur-md transition active:scale-95 ${
+                    hud.ballCamEnabled
+                      ? 'border-cyan-300/70 bg-cyan-500/25 text-cyan-100 shadow-[0_0_14px_rgba(0,229,255,0.28)]'
+                      : 'border-white/15 bg-[#111622]/78 text-white/65 hover:border-white/35'
+                  }`}
+                >
+                  <Crosshair className="h-3.5 w-3.5" />
+                  <span>{hud.ballCamEnabled ? 'BALL CAM' : 'CAR CAM'}</span>
+                  {!touch && <span className="font-mono text-[10px] opacity-70">[C]</span>}
+                </button>
+              )}
             </div>
           )}
 
-          {/* Mobile Smash Damage % Pill (SKYCRASH only) */}
+          {/* Mobile Stability + Damage Pill (SKYCRASH only) */}
           {!isSkyball && touch && hud.localAlive && (
             <div
-              className={`flex items-baseline gap-1 rounded-xl border bg-[#111622]/82 px-3 py-1.5 backdrop-blur-md ${
+              className={`flex items-baseline gap-1.5 rounded-xl border bg-[#111622]/82 px-3 py-1.5 backdrop-blur-md ${
                 dangerDamage
                   ? 'animate-pulse border-rose-400/70 shadow-[0_0_16px_rgba(255,51,85,0.45)]'
                   : 'border-white/15'
               }`}
             >
-              <span className="font-display text-lg font-black leading-none" style={{ color: dmgColor }}>
+              <span className="font-display text-base font-black leading-none" style={{ color: stabilityColor }}>
+                {hud.stability}%
+              </span>
+              <span className="text-[9px] font-bold tracking-wider text-white/50 uppercase">HULL</span>
+              <span className="text-white/25">·</span>
+              <span className="font-display text-base font-black leading-none" style={{ color: dmgColor }}>
                 {hud.damage}%
               </span>
-              <span className="text-[9px] font-bold tracking-wider text-white/55 uppercase">KB</span>
+              <span className="text-[9px] font-bold tracking-wider text-white/50 uppercase">KB</span>
             </div>
           )}
 
           {/* Map & Phase Indicator */}
-          <div className="hidden items-center gap-2 rounded-xl border border-white/12 bg-[#111622]/70 px-3 py-2 text-xs backdrop-blur-md sm:flex">
+          <div
+            className={`hidden items-center gap-2 rounded-xl border border-white/12 bg-[#111622]/70 px-3 py-2 text-xs backdrop-blur-md ${
+              isSkyball ? '2xl:flex' : 'sm:flex'
+            }`}
+          >
             <span
               className="h-2 w-2 rounded-full"
               style={{
@@ -163,11 +204,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 >
                   {hud.shrinkPhaseLabel}
                 </span>
+                <span className="hidden text-white/30 lg:inline">·</span>
+                <span className="hidden text-[11px] font-medium text-white/55 lg:inline">{modeLabel}</span>
               </>
             )}
-            <span className="hidden text-white/30 lg:inline">·</span>
-            <span className="hidden text-[11px] font-medium text-white/55 lg:inline">{modeLabel}</span>
           </div>
+
+          {/* Active Tactical Arena Event Badge (SKYCRASH) */}
+          {!isSkyball && hud.activeArenaEventLabel && (
+            <div
+              className="flex items-center gap-1.5 rounded-xl border bg-[#111622]/82 px-3 py-2 text-[11px] font-extrabold tracking-wider uppercase backdrop-blur-md"
+              style={{
+                borderColor: `${hud.activeArenaEventColor ?? '#22d3ee'}88`,
+                color: hud.activeArenaEventColor ?? '#22d3ee',
+              }}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{hud.activeArenaEventLabel}</span>
+            </div>
+          )}
 
           {/* Optional Live FPS Counter */}
           {showFps && (
@@ -267,7 +322,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {isSkyball && (
         <div className="fixed top-3 left-1/2 -translate-x-1/2 sm:top-4">
           <div className="flex items-center overflow-hidden rounded-2xl border border-white/18 bg-[#0c111e]/86 shadow-[0_12px_36px_rgba(0,0,0,0.6)] backdrop-blur-xl">
-            {/* Team Cyan Score */}
             <div className="flex items-center gap-2 border-r border-white/10 bg-cyan-500/20 px-3.5 py-1.5 sm:px-5 sm:py-2">
               <span className="hidden text-[11px] font-extrabold tracking-widest text-cyan-200 uppercase sm:inline">
                 CYAN
@@ -277,7 +331,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </span>
             </div>
 
-            {/* Match Timer / Overtime */}
             <div className="px-3.5 py-1.5 text-center sm:px-5 sm:py-2">
               {hud.skyballOvertime ? (
                 <div className="animate-pulse font-display text-xs font-black tracking-widest text-amber-300 uppercase sm:text-sm">
@@ -294,7 +347,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               )}
             </div>
 
-            {/* Team Orange Score */}
             <div className="flex items-center gap-2 border-l border-white/10 bg-orange-500/20 px-3.5 py-1.5 sm:px-5 sm:py-2">
               <span className="font-display text-xl font-black text-orange-200 sm:text-2xl">
                 {hud.skyballScoreOrange}
@@ -303,6 +355,27 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 ORANGE
               </span>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Off-Screen Directional Ball Arrow (SKYBALL) */}
+      {isSkyball && hud.ballIndicator.visible && hud.phase === 'playing' && hud.localAlive && (
+        <div
+          className="pointer-events-none fixed z-25 -translate-x-1/2 -translate-y-1/2"
+          style={{
+            left: `${indicatorLeftPct}%`,
+            top: `${indicatorTopPct}%`,
+          }}
+        >
+          <div className="flex flex-col items-center gap-0.5 rounded-full border border-cyan-300/75 bg-[#0c1424]/85 px-2.5 py-1.5 shadow-[0_0_20px_rgba(0,229,255,0.45)] backdrop-blur-md">
+            <Navigation
+              className="h-5 w-5 fill-cyan-300 text-cyan-200"
+              style={{ transform: `rotate(${indicatorAngleDeg}deg)` }}
+            />
+            <span className="font-mono text-[10px] font-black text-white">
+              {hud.ballIndicator.distance}m
+            </span>
           </div>
         </div>
       )}
@@ -334,6 +407,37 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       )}
 
+      {/* Live Arcade Action Callout Pop-Up (MEGA SAVE!, RING OUT!, POWER STRIKE!, CLUTCH SAVE!) */}
+      {hud.actionCallout && !hud.goalBanner && hud.phase === 'playing' && (
+        <div
+          key={hud.actionCallout.id}
+          className="animate-countdown-pop fixed top-[5.8rem] left-1/2 z-30 -translate-x-1/2 sm:top-[5.2rem]"
+        >
+          <div
+            className="flex flex-col items-center rounded-2xl border bg-[#0d1220]/86 px-5 py-2 text-center shadow-[0_12px_36px_rgba(0,0,0,0.6)] backdrop-blur-xl"
+            style={{
+              borderColor: `${hud.actionCallout.color}99`,
+              boxShadow: `0 0 28px ${hud.actionCallout.color}40`,
+            }}
+          >
+            <div
+              className="font-display text-lg font-black tracking-widest uppercase sm:text-2xl"
+              style={{
+                color: hud.actionCallout.color,
+                textShadow: `0 0 20px ${hud.actionCallout.color}aa`,
+              }}
+            >
+              {hud.actionCallout.title}
+            </div>
+            {hud.actionCallout.subtitle && (
+              <div className="text-[11px] font-semibold text-white/80">
+                {hud.actionCallout.subtitle}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Center Dramatic GOAL! Celebration Banner (SKYBALL) */}
       {isSkyball && hud.goalBanner && (
         <div className="fixed inset-0 z-30 flex items-center justify-center px-4">
@@ -344,6 +448,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               boxShadow: `0 0 48px ${hud.goalBanner.scorerColor}55`,
             }}
           >
+            {hud.goalBanner.callout && (
+              <div className="mb-1 rounded-full border border-amber-300/70 bg-amber-400/20 px-3 py-0.5 text-[11px] font-black tracking-[0.22em] text-amber-200 uppercase">
+                {hud.goalBanner.callout}
+              </div>
+            )}
             <div
               className="font-display text-5xl font-black tracking-widest sm:text-7xl"
               style={{
@@ -373,12 +482,21 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         >
           <span className="font-mono text-white">WASD</span> Steer &nbsp;·&nbsp;{' '}
           <span className="font-mono text-cyan-200">SPACE</span>{' '}
-          {isSkyball ? 'Power Shot Boost' : 'Boost / Edge Dash'} &nbsp;·&nbsp;{' '}
-          <span className="font-mono text-amber-200">SHIFT / E</span> Power-Up
+          {isSkyball ? 'Boost (2× Flip)' : 'Boost / Edge Save'} &nbsp;·&nbsp;{' '}
+          {isSkyball ? (
+            <>
+              <span className="font-mono text-amber-200">C</span> Ball-Cam &nbsp;·&nbsp;{' '}
+              <span className="font-mono text-amber-200">Q/SHIFT</span> Flip/Orb
+            </>
+          ) : (
+            <>
+              <span className="font-mono text-amber-200">SHIFT / E</span> Power-Up
+            </>
+          )}
         </div>
 
         {/* Bottom-Center: Active Controls HUD or Spectator Banner */}
-        <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-2 md:mx-0">
+        <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-2 md:mx-0">
           {hud.localAlive ? (
             <>
               {/* Active Timed Buff Pills */}
@@ -422,7 +540,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   touch ? 'hidden' : 'flex'
                 }`}
               >
-                {/* Left Badge: Smash Damage % (SKYCRASH) OR Team Badge (SKYBALL) */}
+                {/* Left Badge: Hull Stability + Smash KB % (SKYCRASH) OR Team Badge (SKYBALL) */}
                 {isSkyball ? (
                   <div
                     className={`flex h-12 min-w-[88px] shrink-0 flex-col items-center justify-center rounded-xl border px-2.5 ${
@@ -444,20 +562,31 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   </div>
                 ) : (
                   <div
-                    className={`flex h-12 min-w-[82px] shrink-0 flex-col items-center justify-center rounded-xl border px-2.5 ${
+                    className={`flex h-12 min-w-[116px] shrink-0 flex-col justify-center rounded-xl border px-2.5 ${
                       dangerDamage
                         ? 'animate-pulse border-rose-400/70 bg-rose-500/20 shadow-[0_0_18px_rgba(255,51,85,0.4)]'
                         : 'border-white/12 bg-white/5'
                     }`}
                   >
-                    <div
-                      className="font-display text-2xl leading-none font-black tracking-tight"
-                      style={{ color: dmgColor }}
-                    >
-                      {hud.damage}%
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[9px] font-bold tracking-wider text-white/60 uppercase">
+                        STABILITY
+                      </span>
+                      <span
+                        className="font-display text-sm leading-none font-black"
+                        style={{ color: dmgColor }}
+                      >
+                        {hud.damage}% KB
+                      </span>
                     </div>
-                    <div className="mt-0.5 text-[9px] font-bold tracking-widest text-white/55 uppercase">
-                      Knockback
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white/12">
+                      <div
+                        className="h-full rounded-full transition-all duration-150"
+                        style={{
+                          width: `${hud.stability}%`,
+                          backgroundColor: stabilityColor,
+                        }}
+                      />
                     </div>
                   </div>
                 )}
@@ -479,14 +608,24 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                           }`}
                         >
                           {hud.recoveryReady
-                            ? 'DASH READY'
+                            ? 'EDGE SAVE READY'
                             : hud.recoveryCooldownRemaining > 0
-                              ? `DASH ${hud.recoveryCooldownRemaining.toFixed(1)}s`
+                              ? `SAVE ${hud.recoveryCooldownRemaining.toFixed(1)}s`
                               : 'LOW FUEL'}
                         </span>
                       ) : (
-                        <span className="rounded bg-cyan-400/18 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-cyan-200">
-                          POWER SHOT
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider ${
+                            hud.flipReady
+                              ? 'bg-amber-400/22 text-amber-200'
+                              : 'bg-white/8 text-white/45'
+                          }`}
+                        >
+                          {hud.flipReady
+                            ? 'FLIP READY [Q]'
+                            : hud.flipCooldownRemaining > 0
+                              ? `FLIP ${hud.flipCooldownRemaining.toFixed(1)}s`
+                              : 'NEED 22%'}
                         </span>
                       )}
                       <span className="font-mono text-white/75">{Math.round(hud.stamina)}%</span>
@@ -534,7 +673,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     </>
                   ) : (
                     <div className="w-full text-center text-[11px] font-medium text-white/40">
-                      No Power-Up
+                      {isSkyball ? 'SHIFT = Flip' : 'No Power-Up'}
                     </div>
                   )}
                 </div>
@@ -559,7 +698,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                       ? 'Match In Progress — Spectating (Joining Next Round)'
                       : `Eliminated — Spectating (${hud.aliveCount} left)`}
                   </div>
-                  <div className="mt-0.5 flex items-center gap-2 text-xs text-white/80">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-white/80">
                     {hud.spectatingName ? (
                       <>
                         <span
@@ -571,12 +710,20 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                         />
                         <span className="font-bold text-white">{hud.spectatingName}</span>
                         {!isSkyball && (
-                          <span
-                            className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[11px] font-extrabold"
-                            style={{ color: getDamageColor(hud.spectatingDamage) }}
-                          >
-                            {hud.spectatingDamage}%
-                          </span>
+                          <>
+                            <span className="rounded bg-emerald-500/18 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-200">
+                              HULL {hud.spectatingStability}%
+                            </span>
+                            <span
+                              className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-extrabold"
+                              style={{ color: getDamageColor(hud.spectatingDamage) }}
+                            >
+                              {hud.spectatingDamage}% KB
+                            </span>
+                            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                              {hud.spectatingKnockouts} KO
+                            </span>
+                          </>
                         )}
                       </>
                     ) : (

@@ -10,6 +10,7 @@ import {
   CRAFT_HOVER_HEIGHT,
   CRAFT_RADIUS,
   FALL_ELIMINATION_Y,
+  FLIP_DASH_STAMINA_COST,
   GRAVITY,
   HIT_ATTRIBUTION_WINDOW_MS,
   LATERAL_GRIP,
@@ -60,11 +61,22 @@ export function createCraftKinematics(
     heavyArmorUntil: 0,
     anchorUntil: 0,
     recoveryCooldownUntil: 0,
+    flipDashUntil: 0,
+    flipCooldownUntil: 0,
+    speedRingUntil: 0,
     heldPowerUp: null,
     alive: true,
     lastHitBy: null,
     lastHitAt: 0,
   };
+}
+
+/**
+ * Hull Stability meter (100% -> 0%) derived from Smash-style damage %.
+ * 0% dmg = 100% Stability (rock-solid); 150% dmg = 0% Stability (critical launch danger!).
+ */
+export function computeStability(damage: number): number {
+  return Math.max(0, Math.min(100, Math.round(100 - (Math.max(0, damage) / 150) * 100)));
 }
 
 export function isSuperBoostActive(craft: CraftKinematics, nowMs: number): boolean {
@@ -87,15 +99,23 @@ export function isRecoveryReady(craft: CraftKinematics, nowMs: number): boolean 
   return craft.recoveryCooldownUntil <= nowMs && craft.stamina >= RECOVERY_DASH_STAMINA_COST;
 }
 
+export function isFlipDashActive(craft: CraftKinematics, nowMs: number): boolean {
+  return craft.flipDashUntil > nowMs;
+}
+
+export function isFlipReady(craft: CraftKinematics, nowMs: number): boolean {
+  return craft.flipCooldownUntil <= nowMs && craft.stamina >= FLIP_DASH_STAMINA_COST;
+}
+
 /**
- * Smash-Bros-style knockback scaling curve (tuned for longer, strategic rounds):
- * - 0%   -> 0.42x (forgiving early skirmishes — no instant one-shots!)
- * - 50%  -> 1.05x (solid mid-fight hits)
- * - 100% -> 1.67x (high launch danger near the outer rim)
- * - 150% -> 2.30x (explosive cross-arena launches)
+ * Anti-one-shot Smash-style knockback scaling curve for long, tactical SKYCRASH duels:
+ * - 0%   (100% Stability) -> 0.34x (solid duels, zero cheap early one-shots!)
+ * - 50%  (67% Stability)  -> 0.94x (real spacing pressure)
+ * - 100% (33% Stability)  -> 1.54x (serious Ring Out threat near outer rings)
+ * - 150% (0% Stability)   -> 2.14x (explosive cross-arena launches)
  */
 export function getDamageKnockbackMultiplier(damage: number): number {
-  return 0.42 + (Math.max(0, damage) / 100) * 1.25;
+  return 0.34 + (Math.max(0, damage) / 100) * 1.2;
 }
 
 export interface AppliedHitResult {
@@ -231,6 +251,7 @@ export function stepCraftKinematics(
   }
 
   const superBoost = isSuperBoostActive(craft, nowMs);
+  const speedRingActive = craft.speedRingUntil > nowMs;
   let inKnockback = nowMs < craft.knockbackUntil;
 
   if (superBoost) {
@@ -249,7 +270,7 @@ export function stepCraftKinematics(
     turnInput = Math.max(-1, Math.min(1, turnInput));
   }
 
-  const turnScale = !isGrounded ? 0.65 : inKnockback ? 0.6 : 1.0;
+  const turnScale = !isGrounded ? 0.8 : inKnockback ? 0.65 : 1.0;
   craft.yaw += turnInput * TURN_SPEED * turnScale * dt;
 
   // Forward (-sin(yaw), -cos(yaw)) and Right (cos(yaw), -sin(yaw))
@@ -258,21 +279,32 @@ export function stepCraftKinematics(
   const rx = Math.cos(craft.yaw);
   const rz = -Math.sin(craft.yaw);
 
-  // Edge-Recovery Dash: press Boost while airborne near edge or in knockback hitstun to snap back!
+  // Clutch Edge-Save Emergency Thruster Burst:
+  // Press Boost (Space) or Quick-Flip (Q/F) while airborne past the rim (down to y > -6.5)
+  // or during knockback hitstun to kill outward momentum & lunge back onto the deck!
   let recoveryTriggered = false;
+  const wantsRecovery = allowControls && (input.boost || input.quickFlip);
   if (
-    allowControls &&
-    input.boost &&
-    ((!isGrounded && craft.y > -4.6) || inKnockback) &&
+    wantsRecovery &&
+    ((!isGrounded && craft.y > -6.5) || inKnockback) &&
     craft.stamina >= RECOVERY_DASH_STAMINA_COST &&
     nowMs >= craft.recoveryCooldownUntil
   ) {
     craft.knockbackUntil = 0;
     inKnockback = false;
-    craft.vx = craft.vx * 0.38 + fx * RECOVERY_DASH_IMPULSE;
-    craft.vz = craft.vz * 0.38 + fz * RECOVERY_DASH_IMPULSE;
+    // If falling off the rim, blend heading slightly inward toward the platform so recoveries feel heroic
+    const distFromCenter = Math.hypot(craft.x, craft.z) || 1;
+    const toCenterX = -craft.x / distFromCenter;
+    const toCenterZ = -craft.z / distFromCenter;
+    const lungeX = !isGrounded ? fx * 0.72 + toCenterX * 0.28 : fx;
+    const lungeZ = !isGrounded ? fz * 0.72 + toCenterZ * 0.28 : fz;
+    const lLen = Math.hypot(lungeX, lungeZ) || 1;
+
+    // Air-brake: cancel most outward velocity before applying emergency thruster impulse
+    craft.vx = craft.vx * 0.18 + (lungeX / lLen) * RECOVERY_DASH_IMPULSE;
+    craft.vz = craft.vz * 0.18 + (lungeZ / lLen) * RECOVERY_DASH_IMPULSE;
     if (!isGrounded) {
-      craft.vy = Math.max(craft.vy, RECOVERY_DASH_LIFT_VY);
+      craft.vy = Math.max(craft.vy * 0.2, RECOVERY_DASH_LIFT_VY);
     }
     craft.stamina = Math.max(0, craft.stamina - RECOVERY_DASH_STAMINA_COST);
     craft.recoveryCooldownUntil = nowMs + RECOVERY_DASH_COOLDOWN_MS;
@@ -302,9 +334,14 @@ export function stepCraftKinematics(
   // Thrust
   let thrust = 0;
   if (allowControls && isGrounded) {
-    const controlMult = inKnockback ? 0.35 : 1.0;
+    const controlMult = inKnockback ? 0.38 : 1.0;
     if (input.forward || boostingNow) {
-      thrust = (ACCEL_FORWARD + (boostingNow ? BOOST_ACCEL_BONUS : 0) + (superBoost ? 22 : 0)) * controlMult;
+      thrust =
+        (ACCEL_FORWARD +
+          (boostingNow ? BOOST_ACCEL_BONUS : 0) +
+          (superBoost ? 22 : 0) +
+          (speedRingActive ? 16 : 0)) *
+        controlMult;
     } else if (input.backward) {
       thrust = -ACCEL_REVERSE * controlMult;
     }
@@ -333,11 +370,12 @@ export function stepCraftKinematics(
       craft.vz = fz * dampedForward + rz * dampedLateral;
 
       // Soft speed cap (only applies outside knockback hitstun)
-      const maxSpeed = superBoost
+      const baseMax = superBoost
         ? MAX_SPEED_SUPER_BOOST
         : boostingNow
           ? MAX_SPEED_BOOST
           : MAX_SPEED_NORMAL;
+      const maxSpeed = baseMax + (speedRingActive ? 7.5 : 0);
       const speed = Math.hypot(craft.vx, craft.vz);
       if (speed > maxSpeed) {
         const excessDecay = Math.exp(-3.4 * dt);

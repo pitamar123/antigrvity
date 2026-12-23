@@ -28,57 +28,65 @@ export const BOT_ROSTER = [
   { nickname: 'Titan', color: '#cfd8e3' },
 ] as const;
 
-// Expanded Arena Geometry (axial hex grid: radius 7 -> 169 hex tiles for longer strategic matches!)
-export const ARENA_RINGS = 7;
-export const HEX_RADIUS = 2.65; // outer radius of each hex tile
-export const HEX_GAP = 0.14; // visual spacing between tiles
+// Expanded ~45% Larger SKYCRASH Arena (axial hex grid: radius 10 -> 331 hex tiles!)
+export const ARENA_RINGS = 10;
+export const HEX_RADIUS = 2.65;
+export const HEX_GAP = 0.14;
 export const HEX_THICKNESS = 1.05;
 export const ARENA_SURFACE_Y = 0;
 
-// Phased Match Timing (Calm Opening -> Outer Shrink -> Center Squeeze -> Sudden Death)
+// Long, Suspenseful Multi-Stage SKYCRASH Collapse Pacing
 export const COUNTDOWN_SECONDS = 3;
-export const SHRINK_INITIAL_DELAY_MS = 18000;
-export const SHRINK_INTERVAL_MS = 13000;
-export const TILE_WARNING_DURATION_MS = 4200;
-export const POWERUP_SPAWN_INTERVAL_MS = 4200;
-export const MAX_ACTIVE_POWERUPS = 6;
-export const POWERUP_PICKUP_RADIUS = 2.5;
+export const SHRINK_INITIAL_DELAY_MS = 26_000; // 26s tactical opening skirmish
+export const SHRINK_INTERVAL_MS = 18_500; // 18.5s per ring collapse wave
+export const TILE_WARNING_DURATION_MS = 7_500; // 3.75s Cracked Warning + 3.75s Violent Shaking before drop!
+export const ARENA_EVENT_INITIAL_DELAY_MS = 16_000;
+export const ARENA_EVENT_INTERVAL_MS = 25_000;
+export const ARENA_EVENT_DURATION_MS = 14_000;
+export const POWERUP_SPAWN_INTERVAL_MS = 4500;
+export const MAX_ACTIVE_POWERUPS = 7;
+export const POWERUP_PICKUP_RADIUS = 2.6;
 
 // Hover-Craft Physics
 export const CRAFT_RADIUS = 1.18;
 export const CRAFT_HOVER_HEIGHT = 0.78;
-export const ACCEL_FORWARD = 35.0;
-export const ACCEL_REVERSE = 21.0;
-export const TURN_SPEED = 3.1;
-export const MAX_SPEED_NORMAL = 17.0;
-export const MAX_SPEED_BOOST = 28.0;
-export const MAX_SPEED_SUPER_BOOST = 37.0;
-export const BOOST_ACCEL_BONUS = 28.5;
-export const LATERAL_GRIP = 4.7; // lower = more drift
+export const ACCEL_FORWARD = 35.5;
+export const ACCEL_REVERSE = 21.5;
+export const TURN_SPEED = 3.15;
+export const MAX_SPEED_NORMAL = 17.5;
+export const MAX_SPEED_BOOST = 28.5;
+export const MAX_SPEED_SUPER_BOOST = 38.0;
+export const BOOST_ACCEL_BONUS = 29.0;
+export const LATERAL_GRIP = 4.7;
 export const LINEAR_DRAG = 1.45;
 export const GRAVITY = 38.0;
-export const FALL_ELIMINATION_Y = -14.0;
+export const FALL_ELIMINATION_Y = -15.5;
 export const MAX_DAMAGE_PERCENT = 999;
 
-// Stamina, Edge-Recovery Dash & Power-ups
-export const STAMINA_DRAIN_PER_SEC = 42;
-export const STAMINA_REGEN_PER_SEC = 28;
+// Stamina, Emergency Edge-Save Thruster & Quick Flip Power-Strike Dash
+export const STAMINA_DRAIN_PER_SEC = 40;
+export const STAMINA_REGEN_PER_SEC = 29;
 export const STAMINA_MIN_TO_BOOST = 8;
-export const RECOVERY_DASH_COOLDOWN_MS = 3500;
-export const RECOVERY_DASH_STAMINA_COST = 36;
-export const RECOVERY_DASH_IMPULSE = 17.5;
-export const RECOVERY_DASH_LIFT_VY = 7.8;
+export const RECOVERY_DASH_COOLDOWN_MS = 3800;
+export const RECOVERY_DASH_STAMINA_COST = 28;
+export const RECOVERY_DASH_IMPULSE = 21.5;
+export const RECOVERY_DASH_LIFT_VY = 9.8;
+export const FLIP_DASH_COOLDOWN_MS = 2100;
+export const FLIP_DASH_STAMINA_COST = 22;
+export const FLIP_DASH_DURATION_MS = 380;
+export const FLIP_DASH_IMPULSE = 23.0;
 
 export const SUPER_BOOST_DURATION_MS = 5500;
 export const SHIELD_DURATION_MS = 6000;
-export const HEAVY_ARMOR_DURATION_MS = 8000;
-export const ANCHOR_DURATION_MS = 6500;
-export const ANCHOR_PULL_RADIUS = 13.5;
+export const HEAVY_ARMOR_DURATION_MS = 8500;
+export const ANCHOR_DURATION_MS = 7000;
+export const ANCHOR_PULL_RADIUS = 14.0;
 export const ANCHOR_PULL_ACCEL = 15.5;
-export const SHOCKWAVE_RADIUS = 16.5;
-export const SHOCKWAVE_FORCE = 28.5;
-export const SHOCKWAVE_DAMAGE = 22;
-export const HIT_ATTRIBUTION_WINDOW_MS = 5500;
+export const REPAIR_DAMAGE_REDUCTION = 45; // restores ~30% Hull Stability!
+export const SHOCKWAVE_RADIUS = 17.5;
+export const SHOCKWAVE_FORCE = 28.0;
+export const SHOCKWAVE_DAMAGE = 20;
+export const HIT_ATTRIBUTION_WINDOW_MS = 6500;
 
 // Networking
 export const POSE_BROADCAST_INTERVAL_MS = 50; // 20 Hz
@@ -92,13 +100,13 @@ export const POWERUP_META: Record<
     label: 'Shockwave',
     shortLabel: 'SHOCK',
     color: '#1ad4f5',
-    description: 'Massive radial blast + 22% dmg — launches high-% rivals off!',
+    description: 'Massive radial blast — launches rivals & rockets the SKYBALL!',
   },
   super_boost: {
     label: 'Turbo Overdrive',
     shortLabel: 'TURBO',
     color: '#ffc42e',
-    description: '5.5s hyper-speed ram, 2.15× knockback & 50% ramming armor',
+    description: '5.5s hyper-speed ram, 2.1× knockback & 50% ramming armor',
   },
   shield: {
     label: 'Aegis Shield',
@@ -110,31 +118,39 @@ export const POWERUP_META: Record<
     label: 'Titan Armor',
     shortLabel: 'ARMOR',
     color: '#94a3b8',
-    description: '8s juggernaut plating — 70% knockback resistance & +45% ram force',
+    description: '8.5s juggernaut plating — 70% knockback resistance & +45% ram force',
   },
   anchor: {
-    label: 'Magnet Anchor',
+    label: 'Heavy Anchor',
     shortLabel: 'ANCHOR',
     color: '#c06cff',
-    description: '6.5s gravity anchor — resists knockback & pulls nearby rivals in!',
+    description: '7s gravity anchor — 80% knockback resist & pulls nearby rivals in!',
+  },
+  repair: {
+    label: 'Repair Orb',
+    shortLabel: 'REPAIR',
+    color: '#4ade80',
+    description: 'Restores Hull Stability (-45% damage) & refills Boost to 100%!',
   },
 };
 
-// SKYBALL (3D Hover-Craft Rocket Soccer) Constants
-export const SKYBALL_HALF_W = 24.0; // X half-width (total width 48)
-export const SKYBALL_HALF_L = 36.0; // Z half-length (total length 72)
-export const SKYBALL_CORNER_CHAMFER = 6.5; // angled 45-deg corners funnel crosses toward goal
-export const SKYBALL_WALL_HEIGHT = 12.5;
-export const SKYBALL_CEILING_Y = 20.0;
-export const SKYBALL_GOAL_HALF_W = 7.8;
-export const SKYBALL_GOAL_HEIGHT = 8.4;
-export const SKYBALL_GOAL_DEPTH = 5.6;
-export const SKYBALL_BALL_RADIUS = 2.05;
-export const SKYBALL_MATCH_DURATION_MS = 180_000; // 3:00 regulation
-export const SKYBALL_GOAL_CELEBRATION_MS = 2800;
+// SKYBALL (1.5x Larger 3D Rocket Soccer Stadium!)
+export const SKYBALL_HALF_W = 36.0; // X half-width (total width 72 — +50%!)
+export const SKYBALL_HALF_L = 54.0; // Z half-length (total length 108 — +50%!)
+export const SKYBALL_CORNER_RADIUS = 13.5; // Smoothly curved quarter-cylinder corner walls!
+export const SKYBALL_WALL_HEIGHT = 18.0;
+export const SKYBALL_CEILING_Y = 29.0;
+export const SKYBALL_GOAL_HALF_W = 11.4; // +46% wider goal mouth
+export const SKYBALL_GOAL_HEIGHT = 11.6;
+export const SKYBALL_GOAL_DEPTH = 8.4;
+export const SKYBALL_BALL_RADIUS = 2.65;
+export const SKYBALL_MATCH_DURATION_MS = 300_000; // Default 5:00 regulation (5m / 7m option!)
+export const SKYBALL_GOAL_CELEBRATION_MS = 2800; // Includes 2.0s dramatic slow-mo celebration!
 export const SKYBALL_KICKOFF_SECONDS = 3;
 export const SKYBALL_MAX_POWERUPS = 4;
-export const SKYBALL_POWERUP_INTERVAL_MS = 6500;
+export const SKYBALL_POWERUP_INTERVAL_MS = 7500;
+export const SKYBALL_BIG_PAD_RESPAWN_MS = 9000;
+export const SKYBALL_SMALL_PAD_RESPAWN_MS = 4500;
 
 export const TEAM_COLORS = {
   cyan: {
