@@ -8,6 +8,7 @@ import { CountdownOverlay } from './ui/CountdownOverlay';
 import { HudOverlay } from './ui/HudOverlay';
 import { LobbyScreen } from './ui/LobbyScreen';
 import { ScoreboardModal } from './ui/ScoreboardModal';
+import { TouchControls } from './ui/TouchControls';
 
 const NICKNAME_STORAGE_KEY = 'skycrash_nickname_v1';
 const COLOR_STORAGE_KEY = 'skycrash_color_v1';
@@ -70,6 +71,25 @@ export const App: React.FC = () => {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [isSolo, setIsSolo] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [isTouch, setIsTouch] = useState<boolean>(
+    () =>
+      typeof window !== 'undefined' &&
+      (window.matchMedia('(pointer: coarse)').matches ||
+        new URLSearchParams(window.location.search).get('touch') === '1')
+  );
+
+  // Detect touch devices + unlock audio on first gesture (required by iOS/Android)
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') setIsTouch(true);
+      else if (e.pointerType === 'mouse' && new URLSearchParams(window.location.search).get('touch') !== '1') {
+        setIsTouch(false);
+      }
+      engineRef.current?.audio.unlock();
+    };
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, []);
 
   // Initialize Three.js Engine + Trystero RoomClient once
   useEffect(() => {
@@ -195,6 +215,18 @@ export const App: React.FC = () => {
     engineRef.current?.cycleSpectatorTarget();
   }, []);
 
+  const handleTouchStick = useCallback((x: number, y: number) => {
+    engineRef.current?.setTouchStick(x, y);
+  }, []);
+
+  const handleTouchBoost = useCallback((active: boolean) => {
+    engineRef.current?.setTouchBoost(active);
+  }, []);
+
+  const handleTouchPowerUp = useCallback(() => {
+    engineRef.current?.triggerTouchPowerUp();
+  }, []);
+
   const inLobby = hud.phase === 'lobby';
   const modeLabel = isSolo
     ? 'Solo Practice'
@@ -216,6 +248,7 @@ export const App: React.FC = () => {
           invitedFromUrl={Boolean(urlInviteCode)}
           roomStatus={roomStatus}
           muted={muted}
+          touch={isTouch}
           onNicknameChange={setNickname}
           onColorChange={setColor}
           onJoinCodeInputChange={setJoinCodeInput}
@@ -237,9 +270,20 @@ export const App: React.FC = () => {
           hud={hud}
           modeLabel={modeLabel}
           muted={muted}
+          touch={isTouch}
           onToggleMute={handleToggleMute}
           onCycleSpectator={handleCycleSpectator}
           onExitMatch={handleBackToLobby}
+        />
+      )}
+
+      {/* Mobile touch controls */}
+      {isTouch && (hud.phase === 'countdown' || hud.phase === 'playing') && hud.localAlive && (
+        <TouchControls
+          hud={hud}
+          onStick={handleTouchStick}
+          onBoost={handleTouchBoost}
+          onPowerUp={handleTouchPowerUp}
         />
       )}
 

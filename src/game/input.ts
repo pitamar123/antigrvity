@@ -5,6 +5,11 @@ export interface InputState {
   right: boolean;
   boost: boolean;
   usePowerUp: boolean;
+  /**
+   * Optional analog steering from the touch joystick, -1..1.
+   * Positive = turn left (same sign convention as pressing left).
+   */
+  steer?: number;
 }
 
 export class InputController {
@@ -13,6 +18,11 @@ export class InputController {
   private enabled = false;
   private onMuteToggle?: () => void;
   private onSpectateNext?: () => void;
+
+  // Touch state (virtual joystick + buttons)
+  private touchX = 0; // -1 (left) .. 1 (right)
+  private touchY = 0; // -1 (up/forward) .. 1 (down/back)
+  private touchBoost = false;
 
   constructor(callbacks?: { onMuteToggle?: () => void; onSpectateNext?: () => void }) {
     this.onMuteToggle = callbacks?.onMuteToggle;
@@ -27,7 +37,23 @@ export class InputController {
     if (!enabled) {
       this.keys.clear();
       this.powerUpQueued = false;
+      this.touchX = 0;
+      this.touchY = 0;
+      this.touchBoost = false;
     }
+  }
+
+  public setTouchStick(x: number, y: number): void {
+    this.touchX = Math.max(-1, Math.min(1, x));
+    this.touchY = Math.max(-1, Math.min(1, y));
+  }
+
+  public setTouchBoost(active: boolean): void {
+    this.touchBoost = active;
+  }
+
+  public triggerPowerUp(): void {
+    if (this.enabled) this.powerUpQueued = true;
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -77,6 +103,9 @@ export class InputController {
   private handleBlur = (): void => {
     this.keys.clear();
     this.powerUpQueued = false;
+    this.touchX = 0;
+    this.touchY = 0;
+    this.touchBoost = false;
   };
 
   public sample(): InputState {
@@ -94,13 +123,29 @@ export class InputController {
       };
     }
 
+    // Joystick: any push that isn't clearly "down" accelerates, so you can
+    // steer and thrust with a single thumb. Pulling down brakes/reverses.
+    const stickMag = Math.hypot(this.touchX, this.touchY);
+    const touchForward = stickMag > 0.2 && this.touchY < 0.4;
+    const touchBackward = stickMag > 0.35 && this.touchY >= 0.45;
+    const DEADZONE = 0.14;
+    let steer = 0;
+    if (Math.abs(this.touchX) > DEADZONE) {
+      const t = (Math.abs(this.touchX) - DEADZONE) / (1 - DEADZONE);
+      steer = -Math.sign(this.touchX) * Math.min(1, t * 1.25);
+    }
+
+    const keyLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
+    const keyRight = this.keys.has('KeyD') || this.keys.has('ArrowRight');
+
     return {
-      forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
-      backward: this.keys.has('KeyS') || this.keys.has('ArrowDown'),
-      left: this.keys.has('KeyA') || this.keys.has('ArrowLeft'),
-      right: this.keys.has('KeyD') || this.keys.has('ArrowRight'),
-      boost: this.keys.has('Space'),
+      forward: this.keys.has('KeyW') || this.keys.has('ArrowUp') || touchForward,
+      backward: this.keys.has('KeyS') || this.keys.has('ArrowDown') || touchBackward,
+      left: keyLeft,
+      right: keyRight,
+      boost: this.keys.has('Space') || this.touchBoost,
       usePowerUp,
+      steer: steer !== 0 ? steer : undefined,
     };
   }
 

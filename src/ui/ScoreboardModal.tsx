@@ -22,8 +22,8 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
   const canRestart = isSolo || isHost;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#090616]/55 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-3xl border border-white/15 bg-[#120b28]/90 p-6 shadow-[0_24px_72px_rgba(0,0,0,0.65)] backdrop-blur-xl sm:p-7">
+    <div className="safe-pad fixed inset-0 z-40 flex items-center justify-center bg-[#090616]/55 backdrop-blur-sm">
+      <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-3xl border border-white/15 bg-[#120b28]/90 p-4 shadow-[0_24px_72px_rgba(0,0,0,0.65)] backdrop-blur-xl sm:p-7 [@media(max-height:500px)]:p-3">
         {/* Winner Spotlight */}
         <div className="flex flex-col items-center text-center">
           <div
@@ -54,7 +54,7 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
             <span className="text-right">Wins</span>
           </div>
 
-          <div className="max-h-60 divide-y divide-white/8 overflow-y-auto">
+          <div className="max-h-48 divide-y sm:max-h-60 divide-white/8 overflow-y-auto">
             {hud.scoreboard.map((row) => {
               const isSelf = row.id === selfId;
               const isFirst = row.placement === 1;
@@ -102,7 +102,7 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
         </div>
 
         {/* Actions */}
-        <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
+        <div className="mt-4 flex flex-col gap-2.5 sm:mt-6 sm:flex-row [@media(max-height:500px)]:flex-row">
           {canRestart ? (
             <button
               type="button"

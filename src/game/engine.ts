@@ -131,6 +131,7 @@ export class SkycrashEngine {
   private camLook = new THREE.Vector3(0, 0, 0);
   private shakeTrauma = 0;
   private currentFov = 60;
+  private lowPower = false;
   private spectateTargetId: string | null = null; // null = wide arena overview
 
   private resizeObserver: ResizeObserver;
@@ -150,8 +151,9 @@ export class SkycrashEngine {
       antialias: true,
       powerPreference: 'high-performance',
     });
+    this.lowPower = window.matchMedia('(pointer: coarse)').matches;
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.lowPower ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -165,7 +167,7 @@ export class SkycrashEngine {
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
-    this.skybox = new SkyboxEnvironment(this.scene);
+    this.skybox = new SkyboxEnvironment(this.scene, this.lowPower);
     this.arena = new HexArena(this.scene);
     this.particles = new ParticleSystem(this.scene);
     this.audio = new SoundEngine();
@@ -202,6 +204,24 @@ export class SkycrashEngine {
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
     this.bloomPass.setSize(w, h);
+  }
+
+  /** Wider vertical FOV on portrait screens so the arena stays visible. */
+  private getBaseFov(): number {
+    const aspect = this.camera.aspect;
+    return aspect < 1 ? 60 + (1 - aspect) * 45 : 60;
+  }
+
+  public setTouchStick(x: number, y: number): void {
+    this.input.setTouchStick(x, y);
+  }
+
+  public setTouchBoost(active: boolean): void {
+    this.input.setTouchBoost(active);
+  }
+
+  public triggerTouchPowerUp(): void {
+    this.input.triggerPowerUp();
   }
 
   public setLobbyPreview(nickname: string, color: string): void {
@@ -1197,6 +1217,11 @@ export class SkycrashEngine {
       const targetLook = new THREE.Vector3(0, 1.2, 0);
       this.camPos.lerp(targetPos, Math.min(1, 3 * dt));
       this.camLook.lerp(targetLook, Math.min(1, 3 * dt));
+      this.currentFov += (this.getBaseFov() + 4 - this.currentFov) * Math.min(1, 4 * dt);
+      if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+        this.camera.fov = this.currentFov;
+        this.camera.updateProjectionMatrix();
+      }
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
       return;
@@ -1243,7 +1268,8 @@ export class SkycrashEngine {
     const local = this.crafts.get(this.localPlayerId);
     const desiredPos = new THREE.Vector3();
     const desiredLook = new THREE.Vector3();
-    let targetFov = 60;
+    const baseFov = this.getBaseFov();
+    let targetFov = baseFov;
 
     if (this.phase === 'gameover' && this.winnerId) {
       const winner = this.crafts.get(this.winnerId);
@@ -1273,7 +1299,7 @@ export class SkycrashEngine {
         local.z - bz * 4.5 + local.vz * 0.09
       );
 
-      targetFov = superBoost ? 75 : local.boosting ? 70 : 60;
+      targetFov = baseFov + (superBoost ? 15 : local.boosting ? 10 : 0);
     } else {
       // Overhead spectator camera (wide orbit or following a survivor)
       const target = this.spectateTargetId ? this.crafts.get(this.spectateTargetId) : null;
@@ -1288,7 +1314,7 @@ export class SkycrashEngine {
         desiredPos.set(Math.cos(orbitAngle) * 28, 22, Math.sin(orbitAngle) * 28);
         desiredLook.set(0, -0.5, 0);
       }
-      targetFov = 58;
+      targetFov = baseFov - 2;
     }
 
     const posLerp = 1 - Math.exp(-8.5 * dt);

@@ -21,7 +21,10 @@ export class SkyboxEnvironment {
   private clouds: CloudPuff[] = [];
   private sunLight: THREE.DirectionalLight;
 
-  constructor(scene: THREE.Scene) {
+  private lowPower: boolean;
+
+  constructor(scene: THREE.Scene, lowPower = false) {
+    this.lowPower = lowPower;
     // Atmospheric warm sunset fog
     scene.fog = new THREE.FogExp2(0x3a2048, 0.0052);
     scene.background = new THREE.Color(0x1f1135);
@@ -108,8 +111,9 @@ export class SkyboxEnvironment {
     const dir = new THREE.DirectionalLight(0xffcba4, 2.2);
     dir.position.set(36, 44, -42);
     dir.castShadow = true;
-    dir.shadow.mapSize.width = 2048;
-    dir.shadow.mapSize.height = 2048;
+    const shadowRes = this.lowPower ? 1024 : 2048;
+    dir.shadow.mapSize.width = shadowRes;
+    dir.shadow.mapSize.height = shadowRes;
     dir.shadow.camera.near = 10;
     dir.shadow.camera.far = 140;
     const d = 34;

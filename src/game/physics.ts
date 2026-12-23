@@ -95,6 +95,8 @@ export function stepCraftKinematics(
   if (allowControls) {
     if (input.left) turnInput += 1;
     if (input.right) turnInput -= 1;
+    if (input.steer !== undefined) turnInput += input.steer;
+    turnInput = Math.max(-1, Math.min(1, turnInput));
   }
 
   const turnScale = isGrounded ? 1.0 : 0.35;

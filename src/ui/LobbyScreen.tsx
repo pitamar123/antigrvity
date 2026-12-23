@@ -5,6 +5,7 @@ import {
   Copy,
   Crown,
   LogOut,
+  Maximize,
   Play,
   Plus,
   Sparkles,
@@ -24,6 +25,7 @@ interface LobbyScreenProps {
   invitedFromUrl: boolean;
   roomStatus: RoomStatusSnapshot;
   muted: boolean;
+  touch: boolean;
   onNicknameChange: (name: string) => void;
   onColorChange: (hex: string) => void;
   onJoinCodeInputChange: (code: string) => void;
@@ -42,6 +44,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   invitedFromUrl,
   roomStatus,
   muted,
+  touch,
   onNicknameChange,
   onColorChange,
   onJoinCodeInputChange,
@@ -53,6 +56,25 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onToggleMute,
 }) => {
   const [copied, setCopied] = useState(false);
+  const canFullscreen =
+    touch && typeof document !== 'undefined' && Boolean(document.documentElement.requestFullscreen);
+
+  const handleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      await document.documentElement.requestFullscreen();
+      // Best effort: landscape gives the best view for gameplay (not supported everywhere)
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (o: string) => Promise<void>;
+      };
+      await orientation?.lock?.('landscape');
+    } catch {
+      /* fullscreen / orientation lock not available — ignore */
+    }
+  };
 
   const handleCopyInvite = async () => {
     if (!roomStatus.roomCode) return;
@@ -67,34 +89,46 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   };
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 md:p-8">
+    <div className="safe-pad pointer-events-auto fixed inset-0 z-20 flex flex-col gap-3 overflow-y-auto overscroll-contain md:p-8" style={{ touchAction: 'pan-y' }}>
       {/* Top Brand Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex shrink-0 items-start justify-between gap-3">
         <div className="pointer-events-auto">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#120b28]/65 px-3 py-1 text-xs font-medium tracking-wider text-amber-300 uppercase backdrop-blur-md">
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#120b28]/65 px-3 py-1 text-[10px] font-medium tracking-wider text-amber-300 uppercase backdrop-blur-md sm:text-xs [@media(max-height:500px)]:hidden">
             <Sparkles className="h-3.5 w-3.5" />
             Serverless 3D P2P Arena
           </div>
-          <h1 className="font-display mt-2 bg-gradient-to-r from-cyan-300 via-white to-amber-300 bg-clip-text text-4xl font-black tracking-wider text-transparent drop-shadow-[0_4px_24px_rgba(0,245,255,0.35)] sm:text-5xl">
+          <h1 className="font-display mt-2 bg-gradient-to-r from-cyan-300 via-white to-amber-300 bg-clip-text text-3xl font-black tracking-wider text-transparent drop-shadow-[0_4px_24px_rgba(0,245,255,0.35)] sm:text-5xl [@media(max-height:500px)]:mt-0 [@media(max-height:500px)]:text-2xl">
             SKYCRASH
           </h1>
-          <p className="mt-1 text-sm text-white/75">
+          <p className="mt-1 text-xs text-white/75 sm:text-sm [@media(max-height:500px)]:hidden">
             Boost, bump &amp; blast rivals off the crumbling sky arena.
           </p>
         </div>
 
-        <button
-          onClick={onToggleMute}
-          title={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
-          className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#120b28]/70 text-white/90 backdrop-blur-md transition hover:border-cyan-400/50 hover:bg-[#1c133b]/85 active:scale-95"
-        >
-          {muted ? <VolumeX className="h-5 w-5 text-rose-400" /> : <Volume2 className="h-5 w-5 text-cyan-300" />}
-        </button>
+        <div className="pointer-events-auto flex shrink-0 items-center gap-2">
+          {canFullscreen && (
+            <button
+              type="button"
+              onClick={handleFullscreen}
+              title="Toggle fullscreen"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#120b28]/70 text-white/90 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95"
+            >
+              <Maximize className="h-5 w-5 text-cyan-300" />
+            </button>
+          )}
+          <button
+            onClick={onToggleMute}
+            title={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#120b28]/70 text-white/90 backdrop-blur-md transition hover:border-cyan-400/50 hover:bg-[#1c133b]/85 active:scale-95"
+          >
+            {muted ? <VolumeX className="h-5 w-5 text-rose-400" /> : <Volume2 className="h-5 w-5 text-cyan-300" />}
+          </button>
+        </div>
       </div>
 
       {/* Main Floating Control Deck (left-aligned on desktop so center 3D craft shines) */}
-      <div className="my-auto flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-white/15 bg-[#120b28]/78 p-5 shadow-[0_24px_64px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:p-6">
+      <div className="my-auto flex shrink-0 flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-white/15 bg-[#120b28]/78 p-4 shadow-[0_24px_64px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:p-6">
           {/* Pilot Identity */}
           <div className="space-y-4">
             <div>
@@ -356,10 +390,18 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       </div>
 
       {/* Footer note */}
-      <div className="flex items-center justify-between text-[11px] text-white/45">
-        <span>Zero-server WebRTC P2P via Trystero</span>
-        <span className="hidden sm:inline">Press M anytime to mute audio</span>
-      </div>
+      {touch ? (
+        <div className="shrink-0 pb-1 text-center text-[11px] leading-relaxed text-white/60">
+          <span className="font-semibold text-cyan-200">Left thumb:</span> steer &amp; thrust ·{' '}
+          <span className="font-semibold text-cyan-200">BOOST:</span> hold ·{' '}
+          <span className="font-semibold text-amber-200">POWER:</span> tap. Landscape works best.
+        </div>
+      ) : (
+        <div className="flex shrink-0 items-center justify-between text-[11px] text-white/45">
+          <span>Zero-server WebRTC P2P via Trystero</span>
+          <span className="hidden sm:inline">Press M anytime to mute audio</span>
+        </div>
+      )}
     </div>
   );
 };

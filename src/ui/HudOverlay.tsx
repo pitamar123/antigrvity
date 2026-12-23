@@ -18,6 +18,7 @@ interface HudOverlayProps {
   hud: HudSnapshot;
   modeLabel: string;
   muted: boolean;
+  touch: boolean;
   onToggleMute: () => void;
   onCycleSpectator: () => void;
   onExitMatch: () => void;
@@ -33,6 +34,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   hud,
   modeLabel,
   muted,
+  touch,
   onToggleMute,
   onCycleSpectator,
   onExitMatch,
@@ -40,7 +42,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const heldMeta = hud.heldPowerUp ? POWERUP_META[hud.heldPowerUp] : null;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6">
+    <div className="safe-pad pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
       {/* Top Bar */}
       <div className="flex items-start justify-between gap-4">
         {/* Top-Left: Alive Count & Mode */}
@@ -56,7 +58,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </span>
           </div>
 
-          <div className="rounded-xl border border-white/12 bg-[#120b28]/65 px-3 py-2 text-xs font-semibold tracking-wider text-amber-200 uppercase backdrop-blur-md">
+          <div className="hidden rounded-xl border border-white/12 bg-[#120b28]/65 px-3 py-2 text-xs font-semibold sm:block tracking-wider text-amber-200 uppercase backdrop-blur-md">
             {modeLabel}
           </div>
         </div>
@@ -68,7 +70,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               type="button"
               onClick={onToggleMute}
               title={muted ? 'Unmute (M)' : 'Mute (M)'}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-[#120b28]/72 text-white/85 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#120b28]/72 text-white/85 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95 sm:h-9 sm:w-9"
             >
               {muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4 text-cyan-300" />}
             </button>
@@ -76,7 +78,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               type="button"
               onClick={onExitMatch}
               title="Exit to Lobby"
-              className="flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-[#120b28]/72 px-3 text-xs font-semibold text-white/80 backdrop-blur-md transition hover:border-rose-400/50 hover:text-rose-200 active:scale-95"
+              className="flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-[#120b28]/72 px-3 text-xs font-semibold text-white/80 backdrop-blur-md transition hover:border-rose-400/50 hover:text-rose-200 active:scale-95 sm:h-9"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Menu</span>
@@ -88,7 +90,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             {hud.killFeed.map((evt) => (
               <div
                 key={evt.id}
-                className="animate-slide-in flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#120b28]/75 px-3 py-1.5 text-xs backdrop-blur-md"
+                className="animate-slide-in flex max-w-[60vw] items-center gap-1.5 rounded-lg border border-white/10 bg-[#120b28]/75 px-2.5 py-1 text-[11px] backdrop-blur-md sm:px-3 sm:py-1.5 sm:text-xs"
               >
                 {evt.killerName ? (
                   <>
@@ -127,7 +129,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {/* Bottom HUD */}
       <div className="flex items-end justify-between gap-4">
         {/* Bottom-Left Controls Hint */}
-        <div className="hidden rounded-xl border border-white/10 bg-[#120b28]/60 px-3 py-2 text-[11px] text-white/65 backdrop-blur-md md:block">
+        <div
+          className={`hidden rounded-xl border border-white/10 bg-[#120b28]/60 px-3 py-2 text-[11px] text-white/65 backdrop-blur-md ${
+            touch ? '' : 'md:block'
+          }`}
+        >
           <span className="font-mono text-white">WASD / Arrows</span> Steer &nbsp;·&nbsp;{' '}
           <span className="font-mono text-cyan-200">SPACE</span> Boost &nbsp;·&nbsp;{' '}
           <span className="font-mono text-amber-200">SHIFT / E</span> Power-Up
@@ -139,7 +145,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             <>
               {/* Active Timed Buff Pills */}
               {(hud.superBoostRemaining > 0 || hud.shieldRemaining > 0) && (
-                <div className="flex items-center gap-2">
+                <div
+                  className={
+                    touch
+                      ? 'fixed top-[6.25rem] left-1/2 flex -translate-x-1/2 items-center gap-2'
+                      : 'flex items-center gap-2'
+                  }
+                >
                   {hud.superBoostRemaining > 0 && (
                     <div className="flex items-center gap-1.5 rounded-full border border-amber-300/60 bg-amber-400/25 px-3 py-1 text-xs font-bold text-amber-100 shadow-[0_0_16px_rgba(255,208,0,0.4)] backdrop-blur-md">
                       <Flame className="h-3.5 w-3.5 text-amber-300" />
@@ -155,7 +167,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </div>
               )}
 
-              <div className="flex w-full items-center gap-3 rounded-2xl border border-white/15 bg-[#120b28]/78 p-3 shadow-[0_12px_36px_rgba(0,0,0,0.5)] backdrop-blur-xl">
+              <div
+                className={`w-full items-center gap-3 rounded-2xl border border-white/15 bg-[#120b28]/78 p-3 shadow-[0_12px_36px_rgba(0,0,0,0.5)] backdrop-blur-xl ${
+                  touch ? 'hidden' : 'flex'
+                }`}
+              >
                 {/* Boost Stamina Bar */}
                 <div className="flex-1">
                   <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold tracking-wider uppercase">
@@ -230,9 +246,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               <button
                 type="button"
                 onClick={onCycleSpectator}
-                className="shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/30 active:scale-95"
+                className="shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-3 py-2.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/30 active:scale-95 sm:py-1.5"
               >
-                Switch Cam [Tab]
+                {touch ? 'Switch Cam' : 'Switch Cam [Tab]'}
               </button>
             </div>
           )}
