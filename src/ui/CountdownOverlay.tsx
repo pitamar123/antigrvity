@@ -1,19 +1,49 @@
 import React from 'react';
+import { Compass } from 'lucide-react';
 
 interface CountdownOverlayProps {
   value: number; // 3, 2, 1, 0
+  mapName: string;
+  mapSubtitle: string;
+  mapBadgeColor: string;
+  vehicleLabel: string;
 }
 
-export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({ value }) => {
+export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({
+  value,
+  mapName,
+  mapSubtitle,
+  mapBadgeColor,
+  vehicleLabel,
+}) => {
   const label = value > 0 ? String(value) : 'CRASH!';
   const isGo = value === 0;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center">
+    <div className="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-center px-4">
+      {/* Map Intro Banner */}
       <div
-        key={label}
-        className="animate-countdown-pop flex flex-col items-center text-center"
+        className="mb-4 flex flex-col items-center rounded-2xl border bg-[#0e1320]/82 px-5 py-3 text-center shadow-[0_14px_44px_rgba(0,0,0,0.6)] backdrop-blur-xl sm:mb-6 sm:px-7 sm:py-3.5"
+        style={{
+          borderColor: `${mapBadgeColor}66`,
+          boxShadow: `0 0 32px ${mapBadgeColor}30, 0 14px 40px rgba(0,0,0,0.55)`,
+        }}
       >
+        <div
+          className="inline-flex items-center gap-1.5 text-[10px] font-bold tracking-[0.26em] uppercase sm:text-[11px]"
+          style={{ color: mapBadgeColor }}
+        >
+          <Compass className="h-3.5 w-3.5" />
+          Arena Selected · {vehicleLabel}
+        </div>
+        <div className="font-display mt-1 text-2xl font-black tracking-wide text-white uppercase sm:text-4xl">
+          {mapName}
+        </div>
+        <div className="mt-0.5 text-xs font-medium text-white/70 sm:text-sm">{mapSubtitle}</div>
+      </div>
+
+      {/* Big 3-2-1-CRASH! Pop */}
+      <div key={label} className="animate-countdown-pop flex flex-col items-center text-center">
         <div
           className={`font-display font-black tracking-wider drop-shadow-[0_10px_40px_rgba(0,0,0,0.65)] ${
             isGo
@@ -23,7 +53,7 @@ export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({ value }) => 
           style={{
             textShadow: isGo
               ? '0 0 42px rgba(0,245,255,0.65)'
-              : '0 0 36px rgba(255,120,79,0.75)',
+              : `0 0 36px ${mapBadgeColor}bf`,
           }}
         >
           {label}

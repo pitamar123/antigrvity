@@ -1,4 +1,4 @@
-import type { MatchPhase, PowerUpOrb, PowerUpType, ScoreRow } from './game';
+import type { MapId, MatchPhase, PowerUpOrb, PowerUpType, ScoreRow } from './game';
 
 export interface UserProfilePayload {
   nickname: string;
@@ -16,6 +16,7 @@ export interface TileScheduleEntry {
 export interface SharedMatchState {
   phase: MatchPhase;
   roundId: number;
+  mapId: MapId;
   hostId: string;
   countdownStartEpoch: number;
   matchStartEpoch: number;
@@ -27,7 +28,7 @@ export interface SharedMatchState {
   totalWins: Record<string, number>;
   winnerId: string | null;
   scoreboard: ScoreRow[];
-  shrinkRingIndex: number; // current outermost intact ring (5 down to 0)
+  shrinkRingIndex: number; // current outermost intact ring (7 down to 0)
 }
 
 export interface PosePacket {
@@ -44,6 +45,8 @@ export interface PosePacket {
   boost: boolean;
   superBoost: boolean;
   shield: boolean;
+  heavyArmor: boolean;
+  anchor: boolean;
   alive: boolean;
   damage: number;
 }

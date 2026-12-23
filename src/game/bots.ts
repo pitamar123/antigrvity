@@ -93,17 +93,20 @@ export class BotBrain {
         targetX = best.x;
         targetZ = best.z;
       }
-      // Boost to recover if facing roughly toward safety
+      // Boost or trigger Edge-Recovery Dash if facing roughly toward safety
       const toSafeX = targetX - bot.x;
       const toSafeZ = targetZ - bot.z;
       const len = Math.hypot(toSafeX, toSafeZ) || 1;
       const align = (toSafeX / len) * fx + (toSafeZ / len) * fz;
-      wantBoost = align > 0.55 && bot.stamina > 20;
+      const emergencyAirOrStun = !curTile || nowMs < bot.knockbackUntil;
+      wantBoost =
+        (align > 0.55 && bot.stamina > 20) ||
+        (emergencyAirOrStun && align > 0.35 && bot.stamina >= 36);
     } else {
       // Check if an orb is close and bot has no held power-up
       let chosenOrb: PowerUpOrb | null = null;
       if (!bot.heldPowerUp && orbs.length > 0) {
-        let bestOrbDist = 14;
+        let bestOrbDist = 16;
         for (const orb of orbs) {
           const orbTile = arena.getTileAt(orb.x, orb.z);
           if (!orbTile || orbTile.phase !== 'intact') continue;
@@ -127,8 +130,8 @@ export class BotBrain {
           this.wanderAngle += (Math.random() - 0.5) * 2.2;
           this.nextWanderShift = nowMs + 1400;
         }
-        targetX = Math.cos(this.wanderAngle) * Math.min(6, safeRadius * 0.45);
-        targetZ = Math.sin(this.wanderAngle) * Math.min(6, safeRadius * 0.45);
+        targetX = Math.cos(this.wanderAngle) * Math.min(8, safeRadius * 0.45);
+        targetZ = Math.sin(this.wanderAngle) * Math.min(8, safeRadius * 0.45);
       }
     }
 
@@ -147,7 +150,7 @@ export class BotBrain {
     if (
       !inDanger &&
       closestEnemy &&
-      closestEnemyDist < 13.5 * this.aggroBias &&
+      closestEnemyDist < 14.5 * this.aggroBias &&
       Math.abs(angleDiff) < 0.34 &&
       bot.stamina > 35 &&
       !isShieldActive(closestEnemy, nowMs)
@@ -155,22 +158,34 @@ export class BotBrain {
       wantBoost = true;
     }
 
-    // Tactical power-up activation
+    // Tactical power-up activation for all 5 relics
     if (bot.heldPowerUp) {
-      if (bot.heldPowerUp === 'shockwave' && closestEnemy && closestEnemyDist < 12.2) {
+      if (bot.heldPowerUp === 'shockwave' && closestEnemy && closestEnemyDist < 13.5) {
         usePowerUp = true;
       } else if (
         bot.heldPowerUp === 'shield' &&
         (inDanger ||
           nowMs < bot.knockbackUntil ||
-          (closestEnemy && closestEnemyDist < 7.0 && closestEnemy.boosting))
+          (closestEnemy && closestEnemyDist < 7.5 && closestEnemy.boosting))
       ) {
         usePowerUp = true;
       } else if (
         bot.heldPowerUp === 'super_boost' &&
         !inDanger &&
         closestEnemy &&
-        closestEnemyDist < 18
+        closestEnemyDist < 19
+      ) {
+        usePowerUp = true;
+      } else if (
+        bot.heldPowerUp === 'heavy_armor' &&
+        ((closestEnemy && closestEnemyDist < 11.5) || bot.damage >= 40)
+      ) {
+        usePowerUp = true;
+      } else if (
+        bot.heldPowerUp === 'anchor' &&
+        (inDanger ||
+          nowMs < bot.knockbackUntil ||
+          (closestEnemy && closestEnemyDist < 11.0))
       ) {
         usePowerUp = true;
       }

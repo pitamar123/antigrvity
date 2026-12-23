@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import type { CraftStyle } from '../types/game';
 import { CRAFT_HOVER_HEIGHT } from './constants';
-import { getContactShadowTexture, getCraftPanelTexture, getSoftGlowTexture } from './textures';
+import { getContactShadowTexture, getCraftHullTexture, getSoftGlowTexture } from './textures';
 
 export function getDamageColor(damage: number): string {
   if (damage >= 120) return '#ff3355';
@@ -9,34 +10,42 @@ export function getDamageColor(damage: number): string {
   return '#ffffff';
 }
 
-interface SharedCraftGeos {
-  fuselage: THREE.ExtrudeGeometry;
-  armorShell: THREE.ExtrudeGeometry;
+interface CommonCraftGeos {
   bumperRing: THREE.TorusGeometry;
   accentRail: THREE.TorusGeometry;
-  bumperPad: THREE.BoxGeometry;
-  sponson: THREE.ExtrudeGeometry;
-  intakeVent: THREE.BoxGeometry;
-  canopy: THREE.SphereGeometry;
-  rollHoop: THREE.TorusGeometry;
-  dorsalFin: THREE.ExtrudeGeometry;
-  winglet: THREE.ExtrudeGeometry;
-  enginePod: THREE.CylinderGeometry;
-  nozzleRing: THREE.TorusGeometry;
-  turbineCore: THREE.CylinderGeometry;
   flameOuter: THREE.ConeGeometry;
   flameInner: THREE.ConeGeometry;
-  repulsorDisc: THREE.CylinderGeometry;
+  shadowPlane: THREE.PlaneGeometry;
+  glowPlane: THREE.PlaneGeometry;
   shieldDome: THREE.SphereGeometry;
   overdriveRingA: THREE.TorusGeometry;
   overdriveRingB: THREE.TorusGeometry;
+  armorPlate: THREE.BoxGeometry;
+  anchorRing: THREE.TorusGeometry;
+  // Shared sculpted shapes
+  chariotHull: THREE.ExtrudeGeometry;
+  chariotArmor: THREE.ExtrudeGeometry;
+  sponson: THREE.ExtrudeGeometry;
+  winglet: THREE.ExtrudeGeometry;
+  racerHull: THREE.ExtrudeGeometry;
+  racerDeltaWing: THREE.ExtrudeGeometry;
+  cyberFork: THREE.ExtrudeGeometry;
+  cyberTailFin: THREE.ExtrudeGeometry;
+  tankHull: THREE.CylinderGeometry;
+  plowBlade: THREE.BoxGeometry;
+  forgeRigHull: THREE.BoxGeometry;
+  exhaustStack: THREE.CylinderGeometry;
+  enginePod: THREE.CylinderGeometry;
+  nozzleRing: THREE.TorusGeometry;
+  canopySphere: THREE.SphereGeometry;
 }
 
-let sharedGeos: SharedCraftGeos | null = null;
+let commonGeos: CommonCraftGeos | null = null;
 
-function getSharedCraftGeos(): SharedCraftGeos {
-  if (sharedGeos) return sharedGeos;
+function getCommonGeos(): CommonCraftGeos {
+  if (commonGeos) return commonGeos;
 
+  // Chariot sculpted hull
   const hullShape = new THREE.Shape();
   hullShape.moveTo(0, 1.38);
   hullShape.quadraticCurveTo(0.54, 0.72, 0.72, -0.15);
@@ -46,8 +55,7 @@ function getSharedCraftGeos(): SharedCraftGeos {
   hullShape.lineTo(-0.62, -0.98);
   hullShape.lineTo(-0.72, -0.15);
   hullShape.quadraticCurveTo(-0.54, 0.72, 0, 1.38);
-
-  const fuselage = new THREE.ExtrudeGeometry(hullShape, {
+  const chariotHull = new THREE.ExtrudeGeometry(hullShape, {
     depth: 0.24,
     bevelEnabled: true,
     bevelThickness: 0.08,
@@ -55,7 +63,7 @@ function getSharedCraftGeos(): SharedCraftGeos {
     bevelSegments: 1,
     curveSegments: 8,
   });
-  fuselage.rotateX(-Math.PI / 2);
+  chariotHull.rotateX(-Math.PI / 2);
 
   const armorShape = new THREE.Shape();
   armorShape.moveTo(0, 1.18);
@@ -64,8 +72,7 @@ function getSharedCraftGeos(): SharedCraftGeos {
   armorShape.lineTo(-0.48, -0.82);
   armorShape.lineTo(-0.56, -0.12);
   armorShape.quadraticCurveTo(-0.42, 0.62, 0, 1.18);
-
-  const armorShell = new THREE.ExtrudeGeometry(armorShape, {
+  const chariotArmor = new THREE.ExtrudeGeometry(armorShape, {
     depth: 0.14,
     bevelEnabled: true,
     bevelThickness: 0.07,
@@ -73,7 +80,7 @@ function getSharedCraftGeos(): SharedCraftGeos {
     bevelSegments: 1,
     curveSegments: 8,
   });
-  armorShell.rotateX(-Math.PI / 2);
+  chariotArmor.rotateX(-Math.PI / 2);
 
   const sponsonShape = new THREE.Shape();
   sponsonShape.moveTo(0, 0.78);
@@ -91,59 +98,109 @@ function getSharedCraftGeos(): SharedCraftGeos {
   });
   sponson.rotateX(-Math.PI / 2);
 
-  const finShape = new THREE.Shape();
-  finShape.moveTo(0, 0);
-  finShape.lineTo(0.85, 0);
-  finShape.lineTo(0.7, 0.26);
-  finShape.lineTo(0.18, 0.14);
-  finShape.closePath();
-  const dorsalFin = new THREE.ExtrudeGeometry(finShape, {
-    depth: 0.06,
-    bevelEnabled: false,
-  });
-  dorsalFin.translate(0, 0, -0.03);
-  dorsalFin.rotateY(-Math.PI / 2);
-
   const wingShape = new THREE.Shape();
   wingShape.moveTo(0, 0);
   wingShape.lineTo(0.55, -0.22);
   wingShape.lineTo(0.45, -0.45);
   wingShape.lineTo(0, -0.32);
   wingShape.closePath();
-  const winglet = new THREE.ExtrudeGeometry(wingShape, {
-    depth: 0.05,
-    bevelEnabled: false,
-  });
+  const winglet = new THREE.ExtrudeGeometry(wingShape, { depth: 0.05, bevelEnabled: false });
   winglet.rotateX(-Math.PI / 2);
+
+  // Sunset Hover-Racer elongated needle dart hull & swept delta wings
+  const racerShape = new THREE.Shape();
+  racerShape.moveTo(0, 1.62);
+  racerShape.lineTo(0.38, 0.45);
+  racerShape.lineTo(0.54, -0.82);
+  racerShape.lineTo(0.25, -1.2);
+  racerShape.lineTo(-0.25, -1.2);
+  racerShape.lineTo(-0.54, -0.82);
+  racerShape.lineTo(-0.38, 0.45);
+  racerShape.closePath();
+  const racerHull = new THREE.ExtrudeGeometry(racerShape, {
+    depth: 0.22,
+    bevelEnabled: true,
+    bevelThickness: 0.06,
+    bevelSize: 0.05,
+    bevelSegments: 1,
+  });
+  racerHull.rotateX(-Math.PI / 2);
+
+  const deltaShape = new THREE.Shape();
+  deltaShape.moveTo(0.25, 0.35);
+  deltaShape.lineTo(1.22, -0.78);
+  deltaShape.lineTo(1.08, -1.04);
+  deltaShape.lineTo(0.22, -0.82);
+  deltaShape.closePath();
+  const racerDeltaWing = new THREE.ExtrudeGeometry(deltaShape, { depth: 0.07, bevelEnabled: false });
+  racerDeltaWing.rotateX(-Math.PI / 2);
+
+  // Cyber Speeder twin extended front blades + vertical neon tail-fin
+  const forkShape = new THREE.Shape();
+  forkShape.moveTo(0.22, 1.56);
+  forkShape.lineTo(0.54, 1.12);
+  forkShape.lineTo(0.64, -1.06);
+  forkShape.lineTo(0.24, -1.16);
+  forkShape.lineTo(0.16, 0.55);
+  forkShape.closePath();
+  const cyberFork = new THREE.ExtrudeGeometry(forkShape, {
+    depth: 0.24,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 1,
+  });
+  cyberFork.rotateX(-Math.PI / 2);
+
+  const tailFinShape = new THREE.Shape();
+  tailFinShape.moveTo(0, 0);
+  tailFinShape.lineTo(0.92, 0);
+  tailFinShape.lineTo(1.12, 0.56);
+  tailFinShape.lineTo(0.66, 0.56);
+  tailFinShape.closePath();
+  const cyberTailFin = new THREE.ExtrudeGeometry(tailFinShape, { depth: 0.05, bevelEnabled: false });
+  cyberTailFin.translate(0, 0, -0.025);
+  cyberTailFin.rotateY(-Math.PI / 2);
 
   const flameOuter = new THREE.ConeGeometry(0.19, 1.05, 9);
   flameOuter.translate(0, -0.525, 0);
   const flameInner = new THREE.ConeGeometry(0.1, 0.72, 8);
   flameInner.translate(0, -0.36, 0);
 
-  sharedGeos = {
-    fuselage,
-    armorShell,
+  const shadowPlane = new THREE.PlaneGeometry(3.2, 3.6);
+  shadowPlane.rotateX(-Math.PI / 2);
+  const glowPlane = new THREE.PlaneGeometry(2.9, 3.15);
+  glowPlane.rotateX(-Math.PI / 2);
+
+  commonGeos = {
     bumperRing: new THREE.TorusGeometry(1.06, 0.115, 10, 24),
     accentRail: new THREE.TorusGeometry(1.08, 0.045, 6, 24),
-    bumperPad: new THREE.BoxGeometry(0.32, 0.16, 0.18),
-    sponson,
-    intakeVent: new THREE.BoxGeometry(0.24, 0.14, 0.12),
-    canopy: new THREE.SphereGeometry(0.46, 14, 10),
-    rollHoop: new THREE.TorusGeometry(0.36, 0.042, 6, 14, Math.PI),
-    dorsalFin,
-    winglet,
-    enginePod: new THREE.CylinderGeometry(0.18, 0.23, 0.66, 10),
-    nozzleRing: new THREE.TorusGeometry(0.19, 0.035, 6, 12),
-    turbineCore: new THREE.CylinderGeometry(0.13, 0.13, 0.08, 10),
     flameOuter,
     flameInner,
-    repulsorDisc: new THREE.CylinderGeometry(0.22, 0.24, 0.05, 8),
-    shieldDome: new THREE.SphereGeometry(1.68, 24, 16),
+    shadowPlane,
+    glowPlane,
+    shieldDome: new THREE.SphereGeometry(1.68, 22, 14),
     overdriveRingA: new THREE.TorusGeometry(1.52, 0.065, 6, 24),
     overdriveRingB: new THREE.TorusGeometry(1.36, 0.04, 6, 20),
+    armorPlate: new THREE.BoxGeometry(0.62, 0.34, 0.12),
+    anchorRing: new THREE.TorusGeometry(1.72, 0.055, 6, 28),
+    chariotHull,
+    chariotArmor,
+    sponson,
+    winglet,
+    racerHull,
+    racerDeltaWing,
+    cyberFork,
+    cyberTailFin,
+    tankHull: new THREE.CylinderGeometry(1.02, 1.16, 0.44, 6),
+    plowBlade: new THREE.BoxGeometry(0.95, 0.34, 0.16),
+    forgeRigHull: new THREE.BoxGeometry(1.38, 0.42, 2.05),
+    exhaustStack: new THREE.CylinderGeometry(0.11, 0.14, 0.65, 8),
+    enginePod: new THREE.CylinderGeometry(0.18, 0.23, 0.66, 10),
+    nozzleRing: new THREE.TorusGeometry(0.19, 0.035, 6, 12),
+    canopySphere: new THREE.SphereGeometry(0.46, 14, 10),
   };
-  return sharedGeos;
+  return commonGeos;
 }
 
 export class HoverCraftRig {
@@ -154,18 +211,24 @@ export class HoverCraftRig {
   private accentEmissiveMat: THREE.MeshStandardMaterial;
   private thrusterOuterMat: THREE.ShaderMaterial;
   private thrusterInnerMat: THREE.ShaderMaterial;
-  private thrusterLeftOuter: THREE.Mesh;
-  private thrusterRightOuter: THREE.Mesh;
-  private thrusterLeftInner: THREE.Mesh;
-  private thrusterRightInner: THREE.Mesh;
+  private thrusterFlamesOuter: THREE.Mesh[] = [];
+  private thrusterFlamesInner: THREE.Mesh[] = [];
+  private ownedMats: THREE.Material[] = [];
+  private ownedLocalGeos: THREE.BufferGeometry[] = [];
+
   private shieldMesh: THREE.Mesh;
   private shieldMat: THREE.ShaderMaterial;
   private superAuraGroup: THREE.Group;
   private superAuraRingA: THREE.Mesh;
   private superAuraRingB: THREE.Mesh;
+  private armorAuraGroup: THREE.Group;
+  private anchorAuraMesh: THREE.Mesh;
+
   private contactShadow: THREE.Mesh;
+  private contactShadowMat: THREE.MeshBasicMaterial;
   private repulsorGlow: THREE.Mesh;
   private repulsorGlowMat: THREE.MeshBasicMaterial;
+
   private nametagSprite: THREE.Sprite;
   private nametagCanvas: HTMLCanvasElement;
   private nametagCtx: CanvasRenderingContext2D;
@@ -174,272 +237,170 @@ export class HoverCraftRig {
 
   public colorHex: string;
   public nickname: string;
+  public readonly craftStyle: CraftStyle;
   private isHost: boolean;
   private showDamage: boolean;
   private lastDrawnDamage = -1;
 
-  constructor(nickname: string, colorHex: string, isHost = false, showDamage = false) {
+  constructor(
+    nickname: string,
+    colorHex: string,
+    isHost = false,
+    showDamage = false,
+    craftStyle: CraftStyle = 'sky_chariot'
+  ) {
     this.nickname = nickname;
     this.colorHex = colorHex;
     this.isHost = isHost;
     this.showDamage = showDamage;
+    this.craftStyle = craftStyle;
     this.bobSeed = Math.random() * Math.PI * 2;
 
-    const geos = getSharedCraftGeos();
+    const geos = getCommonGeos();
     const teamColor = new THREE.Color(colorHex);
 
-    // Sleek anodized metallic motorsport paint with aerospace panel seams & racing stripes
-    this.liveryMat = new THREE.MeshStandardMaterial({
-      color: teamColor,
-      map: getCraftPanelTexture(),
-      roughness: 0.2,
-      metalness: 0.68,
-    });
+    this.liveryMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: teamColor,
+        map: getCraftHullTexture(craftStyle),
+        roughness: craftStyle === 'ice_breaker' ? 0.34 : craftStyle === 'magma_drifter' ? 0.42 : 0.22,
+        metalness: craftStyle === 'magma_drifter' ? 0.78 : 0.66,
+      })
+    );
 
-    this.accentEmissiveMat = new THREE.MeshStandardMaterial({
-      color: teamColor,
-      emissive: teamColor,
-      emissiveIntensity: 1.25,
-      roughness: 0.22,
-      metalness: 0.4,
-    });
+    this.accentEmissiveMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: teamColor,
+        emissive: teamColor,
+        emissiveIntensity: craftStyle === 'cyber_speeder' ? 1.9 : 1.3,
+        roughness: 0.22,
+        metalness: 0.4,
+      })
+    );
 
-    const chassisMat = new THREE.MeshStandardMaterial({
-      color: 0x262b35,
-      roughness: 0.4,
-      metalness: 0.72,
-    });
+    const chassisMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color:
+          craftStyle === 'cyber_speeder'
+            ? 0x101426
+            : craftStyle === 'ice_breaker'
+              ? 0xdce8f2
+              : craftStyle === 'magma_drifter'
+                ? 0x262120
+                : 0x252a35,
+        roughness: craftStyle === 'ice_breaker' ? 0.35 : 0.42,
+        metalness: craftStyle === 'ice_breaker' ? 0.35 : 0.74,
+      })
+    );
 
-    const titaniumMat = new THREE.MeshStandardMaterial({
-      color: 0xcbd3df,
-      roughness: 0.24,
-      metalness: 0.88,
-    });
+    const trimMetalMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color:
+          craftStyle === 'magma_drifter'
+            ? 0x594d46
+            : craftStyle === 'ice_breaker'
+              ? 0x7ba4c4
+              : 0xcbd3df,
+        roughness: 0.26,
+        metalness: 0.88,
+      })
+    );
 
-    const bronzeMat = new THREE.MeshStandardMaterial({
-      color: 0xc7974d,
-      roughness: 0.3,
-      metalness: 0.86,
-    });
+    const goldOrAccentMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color:
+          craftStyle === 'cyber_speeder'
+            ? 0xff2eb0
+            : craftStyle === 'ice_breaker'
+              ? 0x5eead4
+              : craftStyle === 'magma_drifter'
+                ? 0xff7a22
+                : 0xc7974d,
+        emissive:
+          craftStyle === 'cyber_speeder'
+            ? 0xff1e9c
+            : craftStyle === 'magma_drifter'
+              ? 0xff4c12
+              : 0x000000,
+        emissiveIntensity: craftStyle === 'cyber_speeder' ? 1.4 : craftStyle === 'magma_drifter' ? 1.25 : 0,
+        roughness: 0.28,
+        metalness: 0.84,
+      })
+    );
 
-    const canopyMat = new THREE.MeshStandardMaterial({
-      color: 0x0d1626,
-      roughness: 0.06,
-      metalness: 0.9,
-    });
+    const canopyMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: craftStyle === 'ice_breaker' ? 0x18384d : 0x0c1526,
+        emissive: craftStyle === 'cyber_speeder' ? teamColor : 0x000000,
+        emissiveIntensity: craftStyle === 'cyber_speeder' ? 0.32 : 0,
+        roughness: 0.06,
+        metalness: 0.9,
+      })
+    );
 
-    const intakeDarkMat = new THREE.MeshStandardMaterial({
-      color: 0x10131a,
-      roughness: 0.85,
-      metalness: 0.25,
-    });
-
-    // 1. Armored Gunmetal Perimeter Bumper + Recessed Luminous Trim Rail + Impact Pads
-    const bumper = new THREE.Mesh(geos.bumperRing, chassisMat);
-    bumper.rotation.x = Math.PI / 2;
-    bumper.scale.set(0.96, 1.12, 0.88);
-    bumper.position.y = -0.02;
-    bumper.castShadow = true;
-    bumper.receiveShadow = true;
-    this.body.add(bumper);
-
-    const accentRail = new THREE.Mesh(geos.accentRail, this.accentEmissiveMat);
-    accentRail.rotation.x = Math.PI / 2;
-    accentRail.scale.set(0.97, 1.13, 0.88);
-    accentRail.position.y = 0.02;
-    this.body.add(accentRail);
-
-    // 6 heavy bolted titanium bumper impact pads around the oval perimeter
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const pad = new THREE.Mesh(geos.bumperPad, i === 0 ? bronzeMat : titaniumMat);
-      pad.position.set(Math.sin(a) * 1.02, -0.01, -Math.cos(a) * 1.19);
-      pad.rotation.y = -a;
-      pad.castShadow = true;
-      this.body.add(pad);
-    }
-
-    // 2. Sculpted Main Fuselage & Livery Upper Armor Cowling
-    const fuselage = new THREE.Mesh(geos.fuselage, chassisMat);
-    fuselage.position.y = -0.06;
-    fuselage.castShadow = true;
-    fuselage.receiveShadow = true;
-    this.body.add(fuselage);
-
-    const armorShell = new THREE.Mesh(geos.armorShell, this.liveryMat);
-    armorShell.position.y = 0.14;
-    armorShell.castShadow = true;
-    armorShell.receiveShadow = true;
-    this.body.add(armorShell);
-
-    // 3. Twin Side Aerodynamic Sponsons + Front Intake Vents
-    const leftSponson = new THREE.Mesh(geos.sponson, this.liveryMat);
-    leftSponson.position.set(-0.62, 0.02, 0.05);
-    leftSponson.scale.set(-1, 1, 1);
-    leftSponson.castShadow = true;
-    this.body.add(leftSponson);
-
-    const rightSponson = new THREE.Mesh(geos.sponson, this.liveryMat);
-    rightSponson.position.set(0.62, 0.02, 0.05);
-    rightSponson.castShadow = true;
-    this.body.add(rightSponson);
-
-    for (const sx of [-0.7, 0.7]) {
-      const vent = new THREE.Mesh(geos.intakeVent, intakeDarkMat);
-      vent.position.set(sx, 0.13, -0.58);
-      vent.rotation.y = sx < 0 ? 0.25 : -0.25;
-      this.body.add(vent);
-    }
-
-    // 4. Glossy Glass Cockpit Canopy + Brushed Titanium Roll-Hoop + Dorsal Spine Fin
-    const canopy = new THREE.Mesh(geos.canopy, canopyMat);
-    canopy.scale.set(0.84, 0.62, 1.52);
-    canopy.position.set(0, 0.36, -0.06);
-    canopy.castShadow = true;
-    this.body.add(canopy);
-
-    const rollHoop = new THREE.Mesh(geos.rollHoop, titaniumMat);
-    rollHoop.position.set(0, 0.34, 0.32);
-    rollHoop.rotation.x = -0.22;
-    this.body.add(rollHoop);
-
-    // Brushed titanium canopy center bow strut & armored rim fairing
-    const canopyBow = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.05, 0.92), titaniumMat);
-    canopyBow.position.set(0, 0.62, -0.18);
-    canopyBow.rotation.x = 0.26;
-    this.body.add(canopyBow);
-
-    const canopyRim = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.032, 6, 18), bronzeMat);
-    canopyRim.rotation.x = Math.PI / 2;
-    canopyRim.scale.set(0.88, 1.48, 1);
-    canopyRim.position.set(0, 0.34, -0.06);
-    this.body.add(canopyRim);
-
-    const dorsalFin = new THREE.Mesh(geos.dorsalFin, bronzeMat);
-    dorsalFin.position.set(0, 0.29, 0.26);
-    this.body.add(dorsalFin);
-
-    // 5. Swept Split Rear Stabilizer Winglets
-    const leftWing = new THREE.Mesh(geos.winglet, this.liveryMat);
-    leftWing.position.set(-0.56, 0.25, 0.62);
-    leftWing.scale.set(-1, 1, 1);
-    leftWing.rotation.z = -0.28;
-    leftWing.castShadow = true;
-    this.body.add(leftWing);
-
-    const rightWing = new THREE.Mesh(geos.winglet, this.liveryMat);
-    rightWing.position.set(0.56, 0.25, 0.62);
-    rightWing.rotation.z = 0.28;
-    rightWing.castShadow = true;
-    this.body.add(rightWing);
-
-    // 6. Twin Rear Turbo-Jet Nacelles, Machined Nozzles & Feathered Plasma Plume Shaders
+    // Feathered plasma jet shaders shared across this craft's thrusters
     const makePlasmaMat = (col: THREE.Color, coreWeight: number) =>
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uColor: { value: col.clone() },
-          uTime: { value: 0 },
-          uCore: { value: coreWeight },
-        },
-        vertexShader: `
-          varying vec2 vUv;
-          varying vec3 vNormal;
-          varying vec3 vViewDir;
-          void main() {
-            vUv = uv;
-            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-            vNormal = normalize(normalMatrix * normal);
-            vViewDir = normalize(-mvPos.xyz);
-            gl_Position = projectionMatrix * mvPos;
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 uColor;
-          uniform float uTime;
-          uniform float uCore;
-          varying vec2 vUv;
-          varying vec3 vNormal;
-          varying vec3 vViewDir;
-          void main() {
-            // vUv.y: 1.0 at engine nozzle, 0.0 at feather tail tip
-            float tipFade = smoothstep(0.0, 0.78, vUv.y);
-            float nozzleHot = smoothstep(0.45, 1.0, vUv.y);
-            // Soft Fresnel edge fade eliminates hard cone silhouette completely!
-            float rim = pow(abs(dot(normalize(vNormal), normalize(vViewDir))), 1.35);
-            float pulse = 0.85 + 0.15 * sin(vUv.y * 18.0 - uTime * 34.0);
-            vec3 col = mix(uColor, vec3(1.0, 0.96, 0.86), nozzleHot * (0.45 + 0.45 * uCore));
-            float alpha = tipFade * rim * pulse * (0.62 + 0.34 * uCore);
-            gl_FragColor = vec4(col, alpha);
-          }
-        `,
-      });
+      this.trackMat(
+        new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          uniforms: {
+            uColor: { value: col.clone() },
+            uTime: { value: 0 },
+            uCore: { value: coreWeight },
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            varying vec3 vNormal;
+            varying vec3 vViewDir;
+            void main() {
+              vUv = uv;
+              vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+              vNormal = normalize(normalMatrix * normal);
+              vViewDir = normalize(-mvPos.xyz);
+              gl_Position = projectionMatrix * mvPos;
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 uColor;
+            uniform float uTime;
+            uniform float uCore;
+            varying vec2 vUv;
+            varying vec3 vNormal;
+            varying vec3 vViewDir;
+            void main() {
+              float tipFade = smoothstep(0.0, 0.78, vUv.y);
+              float nozzleHot = smoothstep(0.45, 1.0, vUv.y);
+              float rim = pow(abs(dot(normalize(vNormal), normalize(vViewDir))), 1.35);
+              float pulse = 0.85 + 0.15 * sin(vUv.y * 18.0 - uTime * 34.0);
+              vec3 col = mix(uColor, vec3(1.0, 0.96, 0.86), nozzleHot * (0.45 + 0.45 * uCore));
+              float alpha = tipFade * rim * pulse * (0.62 + 0.34 * uCore);
+              gl_FragColor = vec4(col, alpha);
+            }
+          `,
+        })
+      );
 
     this.thrusterOuterMat = makePlasmaMat(teamColor, 0.2);
     this.thrusterInnerMat = makePlasmaMat(new THREE.Color(0xfff4d6), 1.0);
 
-    const createEnginePod = (xPos: number) => {
-      const pod = new THREE.Mesh(geos.enginePod, titaniumMat);
-      pod.rotation.x = Math.PI / 2;
-      pod.position.set(xPos, 0.18, 0.92);
-      pod.castShadow = true;
-      this.body.add(pod);
-
-      const nozzle = new THREE.Mesh(geos.nozzleRing, bronzeMat);
-      nozzle.position.set(xPos, 0.18, 1.24);
-      this.body.add(nozzle);
-
-      const core = new THREE.Mesh(geos.turbineCore, this.accentEmissiveMat);
-      core.rotation.x = Math.PI / 2;
-      core.position.set(xPos, 0.18, 1.2);
-      this.body.add(core);
-
-      const outerFlame = new THREE.Mesh(geos.flameOuter, this.thrusterOuterMat);
-      outerFlame.rotation.x = -Math.PI / 2;
-      outerFlame.position.set(xPos, 0.18, 1.24);
-      this.body.add(outerFlame);
-
-      const innerFlame = new THREE.Mesh(geos.flameInner, this.thrusterInnerMat);
-      innerFlame.rotation.x = -Math.PI / 2;
-      innerFlame.position.set(xPos, 0.18, 1.25);
-      this.body.add(innerFlame);
-
-      return { outerFlame, innerFlame };
-    };
-
-    const leftEng = createEnginePod(-0.36);
-    const rightEng = createEnginePod(0.36);
-    this.thrusterLeftOuter = leftEng.outerFlame;
-    this.thrusterLeftInner = leftEng.innerFlame;
-    this.thrusterRightOuter = rightEng.outerFlame;
-    this.thrusterRightInner = rightEng.innerFlame;
-
-    // 7. Four Underside Hover Repulsor Emitters
-    for (const [rx, rz] of [
-      [-0.5, -0.45],
-      [0.5, -0.45],
-      [-0.48, 0.52],
-      [0.48, 0.52],
-    ]) {
-      const disc = new THREE.Mesh(geos.repulsorDisc, this.accentEmissiveMat);
-      disc.position.set(rx, -0.14, rz);
-      this.body.add(disc);
+    // Build map-specific 3D vehicle chassis!
+    if (craftStyle === 'hover_racer') {
+      this.buildHoverRacer(geos, chassisMat, trimMetalMat, goldOrAccentMat, canopyMat);
+    } else if (craftStyle === 'cyber_speeder') {
+      this.buildCyberSpeeder(geos, chassisMat, trimMetalMat, goldOrAccentMat, canopyMat);
+    } else if (craftStyle === 'ice_breaker') {
+      this.buildIceBreaker(geos, chassisMat, trimMetalMat, goldOrAccentMat, canopyMat);
+    } else if (craftStyle === 'magma_drifter') {
+      this.buildMagmaDrifter(geos, chassisMat, trimMetalMat, goldOrAccentMat, canopyMat);
+    } else {
+      this.buildSkyChariot(geos, chassisMat, trimMetalMat, goldOrAccentMat, canopyMat);
     }
 
-    // Sculpted bronze nose chevron crest for unmistakable racing silhouette
-    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 0.78), bronzeMat);
-    crest.position.set(0, 0.31, -0.78);
-    crest.rotation.x = 0.14;
-    this.body.add(crest);
-
-    // Grounded soft AO contact shadow + team repulsor light pool projected directly onto stone floor
-    const shadowGeo = new THREE.PlaneGeometry(3.15, 3.55);
-    shadowGeo.rotateX(-Math.PI / 2);
-    this.contactShadow = new THREE.Mesh(
-      shadowGeo,
+    // Grounded soft AO contact shadow + repulsor light pool
+    this.contactShadowMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         map: getContactShadowTexture(),
         transparent: true,
@@ -447,115 +408,505 @@ export class HoverCraftRig {
         depthWrite: false,
       })
     );
+    this.contactShadow = new THREE.Mesh(geos.shadowPlane, this.contactShadowMat);
     this.contactShadow.position.y = -(CRAFT_HOVER_HEIGHT - 0.04);
     this.root.add(this.contactShadow);
 
-    const glowGeo = new THREE.PlaneGeometry(2.85, 3.1);
-    glowGeo.rotateX(-Math.PI / 2);
-    this.repulsorGlowMat = new THREE.MeshBasicMaterial({
-      map: getSoftGlowTexture(),
-      color: teamColor,
-      transparent: true,
-      opacity: 0.34,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.repulsorGlow = new THREE.Mesh(glowGeo, this.repulsorGlowMat);
+    this.repulsorGlowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: getSoftGlowTexture(),
+        color: teamColor,
+        transparent: true,
+        opacity: 0.32,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.repulsorGlow = new THREE.Mesh(geos.glowPlane, this.repulsorGlowMat);
     this.repulsorGlow.position.y = -(CRAFT_HOVER_HEIGHT - 0.055);
     this.root.add(this.repulsorGlow);
 
-    // 8. Bespoke Translucent Fresnel Aegis Energy Dome (soft glowing emerald-gold rim, clear center)
-    this.shieldMat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.FrontSide,
-      uniforms: {
-        uTime: { value: 0 },
-        uRimColor: { value: new THREE.Color(0x38f2b8) },
-        uGoldAccent: { value: new THREE.Color(0xffd97a) },
-      },
-      vertexShader: `
-        varying vec3 vNormal;
-        varying vec3 vViewDir;
-        varying vec3 vLocalPos;
-        void main() {
-          vLocalPos = position;
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vNormal = normalize(normalMatrix * normal);
-          vViewDir = normalize(-mvPos.xyz);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform vec3 uRimColor;
-        uniform vec3 uGoldAccent;
-        varying vec3 vNormal;
-        varying vec3 vViewDir;
-        varying vec3 vLocalPos;
-        void main() {
-          float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
-          float fresnel = pow(1.0 - ndotv, 2.5);
-          // Subtle animated energy-band lattice shimmer
-          float bands = 0.5 + 0.5 * sin(vLocalPos.y * 12.0 - uTime * 4.5);
-          float ribs = 0.5 + 0.5 * sin(atan(vLocalPos.z, vLocalPos.x) * 12.0 + uTime * 1.8);
-          float shimmer = (bands * 0.55 + ribs * 0.45) * fresnel;
-          vec3 col = mix(uRimColor, uGoldAccent, pow(fresnel, 1.8) * 0.48 + shimmer * 0.25);
-          float alpha = 0.05 + fresnel * 0.68 + shimmer * 0.22;
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
-        }
-      `,
-    });
+    // --- Power-Up Visual Auras ---
+    // 1. Aegis Shield Fresnel Energy Dome
+    this.shieldMat = this.trackMat(
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        uniforms: {
+          uTime: { value: 0 },
+          uRimColor: { value: new THREE.Color(0x38f2b8) },
+          uGoldAccent: { value: new THREE.Color(0xffd97a) },
+        },
+        vertexShader: `
+          varying vec3 vNormal;
+          varying vec3 vViewDir;
+          varying vec3 vLocalPos;
+          void main() {
+            vLocalPos = position;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vNormal = normalize(normalMatrix * normal);
+            vViewDir = normalize(-mvPos.xyz);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform vec3 uRimColor;
+          uniform vec3 uGoldAccent;
+          varying vec3 vNormal;
+          varying vec3 vViewDir;
+          varying vec3 vLocalPos;
+          void main() {
+            float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
+            float fresnel = pow(1.0 - ndotv, 2.5);
+            float bands = 0.5 + 0.5 * sin(vLocalPos.y * 12.0 - uTime * 4.5);
+            float ribs = 0.5 + 0.5 * sin(atan(vLocalPos.z, vLocalPos.x) * 12.0 + uTime * 1.8);
+            float shimmer = (bands * 0.55 + ribs * 0.45) * fresnel;
+            vec3 col = mix(uRimColor, uGoldAccent, pow(fresnel, 1.8) * 0.48 + shimmer * 0.25);
+            float alpha = 0.05 + fresnel * 0.68 + shimmer * 0.22;
+            gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
+          }
+        `,
+      })
+    );
     this.shieldMesh = new THREE.Mesh(geos.shieldDome, this.shieldMat);
     this.shieldMesh.visible = false;
     this.body.add(this.shieldMesh);
 
-    // 9. Overdrive Twin Counter-Rotating Golden Energy Rings
+    // 2. Turbo Overdrive Counter-Rotating Rings
     this.superAuraGroup = new THREE.Group();
-    const auraMatA = new THREE.MeshBasicMaterial({
-      color: 0xffc838,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const auraMatB = new THREE.MeshBasicMaterial({
-      color: 0xfff0b0,
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.superAuraRingA = new THREE.Mesh(geos.overdriveRingA, auraMatA);
+    this.superAuraRingA = new THREE.Mesh(
+      geos.overdriveRingA,
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xffc838,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      )
+    );
     this.superAuraRingA.rotation.x = Math.PI / 2;
-    this.superAuraRingB = new THREE.Mesh(geos.overdriveRingB, auraMatB);
+    this.superAuraRingB = new THREE.Mesh(
+      geos.overdriveRingB,
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xfff0b0,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      )
+    );
     this.superAuraRingB.rotation.x = Math.PI / 2 + 0.22;
     this.superAuraGroup.add(this.superAuraRingA, this.superAuraRingB);
     this.superAuraGroup.visible = false;
     this.body.add(this.superAuraGroup);
 
+    // 3. Titan Heavy Armor Orbiting Shield Plates
+    this.armorAuraGroup = new THREE.Group();
+    const plateMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd0d8e4,
+        emissive: 0x64748b,
+        emissiveIntensity: 0.45,
+        roughness: 0.24,
+        metalness: 0.92,
+      })
+    );
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const plate = new THREE.Mesh(geos.armorPlate, plateMat);
+      plate.position.set(Math.sin(a) * 1.48, 0.14, Math.cos(a) * 1.48);
+      plate.rotation.y = a;
+      this.armorAuraGroup.add(plate);
+    }
+    this.armorAuraGroup.visible = false;
+    this.body.add(this.armorAuraGroup);
+
+    // 4. Magnet Anchor Gravitational Vortex Ring
+    this.anchorAuraMesh = new THREE.Mesh(
+      geos.anchorRing,
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xc06cff,
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      )
+    );
+    this.anchorAuraMesh.rotation.x = Math.PI / 2;
+    this.anchorAuraMesh.position.y = -0.05;
+    this.anchorAuraMesh.visible = false;
+    this.body.add(this.anchorAuraMesh);
+
     this.root.add(this.body);
 
-    // Reusable floating nametag canvas + texture
+    // Floating nametag sprite
     this.nametagCanvas = document.createElement('canvas');
     this.nametagCanvas.width = 512;
     this.nametagCanvas.height = 128;
     this.nametagCtx = this.nametagCanvas.getContext('2d')!;
     this.nametagTex = new THREE.CanvasTexture(this.nametagCanvas);
 
-    const mat = new THREE.SpriteMaterial({
-      map: this.nametagTex,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-    });
-    this.nametagSprite = new THREE.Sprite(mat);
+    const spriteMat = this.trackMat(
+      new THREE.SpriteMaterial({
+        map: this.nametagTex,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+      })
+    );
+    this.nametagSprite = new THREE.Sprite(spriteMat);
     this.nametagSprite.scale.set(3.2, 0.8, 1);
     this.nametagSprite.position.set(0, 2.34, 0);
     this.root.add(this.nametagSprite);
 
     this.redrawNametag(0);
+  }
+
+  private trackMat<T extends THREE.Material>(m: T): T {
+    this.ownedMats.push(m);
+    return m;
+  }
+
+  private addEnginePod(
+    geos: CommonCraftGeos,
+    x: number,
+    y: number,
+    z: number,
+    podMat: THREE.Material,
+    nozzleMat: THREE.Material,
+    scale = 1.0
+  ): void {
+    const pod = new THREE.Mesh(geos.enginePod, podMat);
+    pod.rotation.x = Math.PI / 2;
+    pod.position.set(x, y, z);
+    pod.scale.setScalar(scale);
+    pod.castShadow = true;
+    this.body.add(pod);
+
+    const nozzle = new THREE.Mesh(geos.nozzleRing, nozzleMat);
+    nozzle.position.set(x, y, z + 0.32 * scale);
+    nozzle.scale.setScalar(scale);
+    this.body.add(nozzle);
+
+    const outer = new THREE.Mesh(geos.flameOuter, this.thrusterOuterMat);
+    outer.rotation.x = -Math.PI / 2;
+    outer.position.set(x, y, z + 0.32 * scale);
+    this.body.add(outer);
+    this.thrusterFlamesOuter.push(outer);
+
+    const inner = new THREE.Mesh(geos.flameInner, this.thrusterInnerMat);
+    inner.rotation.x = -Math.PI / 2;
+    inner.position.set(x, y, z + 0.33 * scale);
+    this.body.add(inner);
+    this.thrusterFlamesInner.push(inner);
+  }
+
+  // --- ARCHETYPE 1: SKY CHARIOT (Sky Colosseum) ---
+  private buildSkyChariot(
+    geos: CommonCraftGeos,
+    chassisMat: THREE.Material,
+    titaniumMat: THREE.Material,
+    bronzeMat: THREE.Material,
+    canopyMat: THREE.Material
+  ): void {
+    const bumper = new THREE.Mesh(geos.bumperRing, chassisMat);
+    bumper.rotation.x = Math.PI / 2;
+    bumper.scale.set(0.96, 1.12, 0.88);
+    bumper.castShadow = true;
+    this.body.add(bumper);
+
+    const rail = new THREE.Mesh(geos.accentRail, this.accentEmissiveMat);
+    rail.rotation.x = Math.PI / 2;
+    rail.scale.set(0.97, 1.13, 0.88);
+    rail.position.y = 0.03;
+    this.body.add(rail);
+
+    const fuselage = new THREE.Mesh(geos.chariotHull, chassisMat);
+    fuselage.position.y = -0.06;
+    fuselage.castShadow = true;
+    this.body.add(fuselage);
+
+    const armor = new THREE.Mesh(geos.chariotArmor, this.liveryMat);
+    armor.position.y = 0.14;
+    armor.castShadow = true;
+    this.body.add(armor);
+
+    const lSponson = new THREE.Mesh(geos.sponson, this.liveryMat);
+    lSponson.position.set(-0.62, 0.02, 0.05);
+    lSponson.scale.set(-1, 1, 1);
+    const rSponson = new THREE.Mesh(geos.sponson, this.liveryMat);
+    rSponson.position.set(0.62, 0.02, 0.05);
+    this.body.add(lSponson, rSponson);
+
+    const canopy = new THREE.Mesh(geos.canopySphere, canopyMat);
+    canopy.scale.set(0.84, 0.62, 1.52);
+    canopy.position.set(0, 0.36, -0.06);
+    this.body.add(canopy);
+
+    const lWing = new THREE.Mesh(geos.winglet, this.liveryMat);
+    lWing.position.set(-0.56, 0.25, 0.62);
+    lWing.scale.set(-1, 1, 1);
+    lWing.rotation.z = -0.28;
+    const rWing = new THREE.Mesh(geos.winglet, this.liveryMat);
+    rWing.position.set(0.56, 0.25, 0.62);
+    rWing.rotation.z = 0.28;
+    this.body.add(lWing, rWing);
+
+    this.addEnginePod(geos, -0.36, 0.18, 0.92, titaniumMat, bronzeMat, 1.0);
+    this.addEnginePod(geos, 0.36, 0.18, 0.92, titaniumMat, bronzeMat, 1.0);
+  }
+
+  // --- ARCHETYPE 2: FUTURISTIC HOVER-RACER (Sunset Skycore) ---
+  private buildHoverRacer(
+    geos: CommonCraftGeos,
+    chassisMat: THREE.Material,
+    titaniumMat: THREE.Material,
+    goldMat: THREE.Material,
+    canopyMat: THREE.Material
+  ): void {
+    // Sleek elongated needle-dart fuselage + wide swept delta wings + forward canards
+    const rail = new THREE.Mesh(geos.accentRail, this.accentEmissiveMat);
+    rail.rotation.x = Math.PI / 2;
+    rail.scale.set(0.92, 1.18, 0.8);
+    rail.position.y = -0.04;
+    this.body.add(rail);
+
+    const fuselage = new THREE.Mesh(geos.racerHull, this.liveryMat);
+    fuselage.position.y = 0.02;
+    fuselage.castShadow = true;
+    this.body.add(fuselage);
+
+    const rWing = new THREE.Mesh(geos.racerDeltaWing, this.liveryMat);
+    rWing.position.set(0, 0.1, 0.05);
+    rWing.castShadow = true;
+    const lWing = new THREE.Mesh(geos.racerDeltaWing, this.liveryMat);
+    lWing.position.set(0, 0.1, 0.05);
+    lWing.scale.x = -1;
+    lWing.castShadow = true;
+    this.body.add(rWing, lWing);
+
+    // Forward aerodynamic canard winglets + upturned wingtips
+    const canardGeo = new THREE.BoxGeometry(0.45, 0.05, 0.24);
+    this.ownedLocalGeos.push(canardGeo);
+    for (const side of [-1, 1]) {
+      const canard = new THREE.Mesh(canardGeo, goldMat);
+      canard.position.set(side * 0.44, 0.16, -0.82);
+      canard.rotation.y = side * -0.32;
+      this.body.add(canard);
+
+      const tip = new THREE.Mesh(geos.cyberTailFin, this.accentEmissiveMat);
+      tip.position.set(side * 1.14, 0.1, 0.46);
+      tip.scale.set(0.6, 0.65, 0.7);
+      tip.rotation.z = side * -0.25;
+      this.body.add(tip);
+    }
+
+    // Teardrop racing cockpit canopy
+    const canopy = new THREE.Mesh(geos.canopySphere, canopyMat);
+    canopy.scale.set(0.66, 0.52, 1.72);
+    canopy.position.set(0, 0.36, -0.14);
+    this.body.add(canopy);
+
+    // Sleek under-chassis plate
+    const belly = new THREE.Mesh(geos.chariotHull, chassisMat);
+    belly.scale.set(0.75, 0.6, 0.85);
+    belly.position.y = -0.09;
+    this.body.add(belly);
+
+    this.addEnginePod(geos, -0.34, 0.16, 0.96, titaniumMat, goldMat, 1.05);
+    this.addEnginePod(geos, 0.34, 0.16, 0.96, titaniumMat, goldMat, 1.05);
+  }
+
+  // --- ARCHETYPE 3: CYBERPUNK SPEEDER BIKE / LIGHT-CRAFT (Cyber Neon Grid) ---
+  private buildCyberSpeeder(
+    geos: CommonCraftGeos,
+    chassisMat: THREE.Material,
+    titaniumMat: THREE.Material,
+    neonAltMat: THREE.Material,
+    canopyMat: THREE.Material
+  ): void {
+    // Twin protruding front razor-fork blades with glowing neon energy bridge
+    const rFork = new THREE.Mesh(geos.cyberFork, this.liveryMat);
+    rFork.position.y = 0.0;
+    rFork.castShadow = true;
+    const lFork = new THREE.Mesh(geos.cyberFork, this.liveryMat);
+    lFork.position.y = 0.0;
+    lFork.scale.x = -1;
+    lFork.castShadow = true;
+    this.body.add(rFork, lFork);
+
+    // Central dark stealth core + glowing neon light bridge between front forks
+    const coreGeo = new THREE.BoxGeometry(0.46, 0.28, 1.85);
+    const barGeo = new THREE.BoxGeometry(0.42, 0.09, 0.14);
+    const sideStripGeo = new THREE.BoxGeometry(0.06, 0.08, 2.35);
+    this.ownedLocalGeos.push(coreGeo, barGeo, sideStripGeo);
+
+    const core = new THREE.Mesh(coreGeo, chassisMat);
+    core.position.set(0, 0.16, 0.16);
+    core.castShadow = true;
+    this.body.add(core);
+
+    for (const bz of [-1.18, -0.78]) {
+      const bridge = new THREE.Mesh(barGeo, this.accentEmissiveMat);
+      bridge.position.set(0, 0.14, bz);
+      this.body.add(bridge);
+    }
+
+    // Glowing neon wireframe edge rails + twin tall vertical cyber tail-blades!
+    for (const side of [-1, 1]) {
+      const strip = new THREE.Mesh(sideStripGeo, side < 0 ? this.accentEmissiveMat : neonAltMat);
+      strip.position.set(side * 0.68, 0.16, -0.05);
+      this.body.add(strip);
+
+      const tailBlade = new THREE.Mesh(geos.cyberTailFin, this.accentEmissiveMat);
+      tailBlade.position.set(side * 0.56, 0.22, 0.3);
+      tailBlade.rotation.z = side * -0.18;
+      this.body.add(tailBlade);
+    }
+
+    // Angular faceted cyber-visor canopy
+    const visorGeo = new THREE.OctahedronGeometry(0.44, 0);
+    this.ownedLocalGeos.push(visorGeo);
+    const visor = new THREE.Mesh(visorGeo, canopyMat);
+    visor.scale.set(0.8, 0.62, 1.85);
+    visor.position.set(0, 0.4, 0.05);
+    this.body.add(visor);
+
+    this.addEnginePod(geos, -0.28, 0.2, 1.05, chassisMat, this.accentEmissiveMat, 0.95);
+    this.addEnginePod(geos, 0.28, 0.2, 1.05, chassisMat, this.accentEmissiveMat, 0.95);
+    // Unused param guard
+    void titaniumMat;
+  }
+
+  // --- ARCHETYPE 4: ARMORED SNOW-HOVERTANK / ICE-BREAKER (Glacier Peaks) ---
+  private buildIceBreaker(
+    geos: CommonCraftGeos,
+    chassisMat: THREE.Material,
+    steelMat: THREE.Material,
+    frostGlowMat: THREE.Material,
+    canopyMat: THREE.Material
+  ): void {
+    // Wide heavy armored hexagonal hovertank chassis + frost bumper skirt
+    const hull = new THREE.Mesh(geos.tankHull, this.liveryMat);
+    hull.scale.set(1.06, 1.0, 1.15);
+    hull.position.y = 0.08;
+    hull.castShadow = true;
+    this.body.add(hull);
+
+    const skirt = new THREE.Mesh(geos.bumperRing, chassisMat);
+    skirt.rotation.x = Math.PI / 2;
+    skirt.scale.set(1.04, 1.16, 1.15);
+    skirt.position.y = -0.06;
+    this.body.add(skirt);
+
+    // Twin angled heavy steel ice-plow bullbars up front!
+    for (const side of [-1, 1]) {
+      const plow = new THREE.Mesh(geos.plowBlade, steelMat);
+      plow.position.set(side * 0.48, 0.08, -1.16);
+      plow.rotation.y = side * -0.42;
+      plow.castShadow = true;
+      this.body.add(plow);
+    }
+
+    // Elevated armored turret cabin + glowing arctic visor slit
+    const turretGeo = new THREE.BoxGeometry(0.95, 0.42, 1.12);
+    const visorGeo = new THREE.BoxGeometry(0.76, 0.14, 0.18);
+    this.ownedLocalGeos.push(turretGeo, visorGeo);
+
+    const turret = new THREE.Mesh(turretGeo, chassisMat);
+    turret.position.set(0, 0.46, -0.02);
+    turret.castShadow = true;
+    this.body.add(turret);
+
+    const visor = new THREE.Mesh(visorGeo, canopyMat);
+    visor.position.set(0, 0.48, -0.54);
+    this.body.add(visor);
+
+    const lightBar = new THREE.Mesh(visorGeo, frostGlowMat);
+    lightBar.scale.set(0.85, 0.45, 0.6);
+    lightBar.position.set(0, 0.7, -0.35);
+    this.body.add(lightBar);
+
+    // Quad heavy-duty arctic turbine nacelles
+    this.addEnginePod(geos, -0.68, 0.16, 0.85, steelMat, this.accentEmissiveMat, 0.9);
+    this.addEnginePod(geos, 0.68, 0.16, 0.85, steelMat, this.accentEmissiveMat, 0.9);
+    this.addEnginePod(geos, -0.32, 0.24, 1.0, chassisMat, frostGlowMat, 0.82);
+    this.addEnginePod(geos, 0.32, 0.24, 1.0, chassisMat, frostGlowMat, 0.82);
+  }
+
+  // --- ARCHETYPE 5: INDUSTRIAL MAGMA-DRIFTER / HEAVY METAL RIG (Volcanic Forge) ---
+  private buildMagmaDrifter(
+    geos: CommonCraftGeos,
+    chassisMat: THREE.Material,
+    ironMat: THREE.Material,
+    emberMat: THREE.Material,
+    canopyMat: THREE.Material
+  ): void {
+    // Chunky rugged industrial heavy-metal chassis
+    const bodyBox = new THREE.Mesh(geos.forgeRigHull, this.liveryMat);
+    bodyBox.position.set(0, 0.12, 0.0);
+    bodyBox.castShadow = true;
+    this.body.add(bodyBox);
+
+    // Heavy bolted forged-iron ramming bull-cage across the nose
+    const ramBarGeo = new THREE.BoxGeometry(1.75, 0.16, 0.22);
+    const sideRailGeo = new THREE.BoxGeometry(0.18, 0.22, 1.95);
+    const cabinGeo = new THREE.BoxGeometry(0.88, 0.44, 0.92);
+    this.ownedLocalGeos.push(ramBarGeo, sideRailGeo, cabinGeo);
+
+    const frontRam = new THREE.Mesh(ramBarGeo, ironMat);
+    frontRam.position.set(0, 0.08, -1.16);
+    frontRam.castShadow = true;
+    this.body.add(frontRam);
+
+    const ramEmber = new THREE.Mesh(ramBarGeo, emberMat);
+    ramEmber.scale.set(0.84, 0.42, 0.6);
+    ramEmber.position.set(0, 0.08, -1.24);
+    this.body.add(ramEmber);
+
+    // Twin armored side guards + angled glowing furnace exhaust stacks!
+    for (const side of [-1, 1]) {
+      const guard = new THREE.Mesh(sideRailGeo, chassisMat);
+      guard.position.set(side * 0.82, 0.04, 0.02);
+      this.body.add(guard);
+
+      for (const sz of [-0.15, 0.35]) {
+        const stack = new THREE.Mesh(geos.exhaustStack, ironMat);
+        stack.position.set(side * 0.76, 0.38, sz);
+        stack.rotation.z = side * -0.48;
+        this.body.add(stack);
+
+        const glowTip = new THREE.Mesh(geos.nozzleRing, emberMat);
+        glowTip.position.set(side * 0.91, 0.65, sz);
+        glowTip.rotation.x = Math.PI / 2;
+        glowTip.scale.setScalar(0.55);
+        this.body.add(glowTip);
+      }
+    }
+
+    // Boxy industrial armored cockpit with smoked glass visor
+    const cabin = new THREE.Mesh(cabinGeo, chassisMat);
+    cabin.position.set(0, 0.46, -0.05);
+    cabin.castShadow = true;
+    this.body.add(cabin);
+
+    const visor = new THREE.Mesh(geos.canopySphere, canopyMat);
+    visor.scale.set(0.86, 0.44, 0.92);
+    visor.position.set(0, 0.48, -0.25);
+    this.body.add(visor);
+
+    // Oversized twin industrial thruster bells
+    this.addEnginePod(geos, -0.44, 0.16, 0.96, ironMat, emberMat, 1.2);
+    this.addEnginePod(geos, 0.44, 0.16, 0.96, ironMat, emberMat, 1.2);
   }
 
   public setAppearance(nickname: string, colorHex: string, isHost = false): void {
@@ -592,7 +943,6 @@ export class HoverCraftRig {
     this.nametagSprite.visible = visible;
   }
 
-  /** Toggle ground repulsor glow pool on quality tiers (zero fragment light overhead). */
   public setUnderGlowEnabled(enabled: boolean): void {
     this.repulsorGlow.visible = enabled;
   }
@@ -621,13 +971,11 @@ export class HoverCraftRig {
     const px = (canvas.width - pillW) / 2;
     const py = (canvas.height - pillH) / 2;
 
-    // Warm obsidian-slate translucent pill
-    ctx.fillStyle = 'rgba(16, 20, 30, 0.84)';
+    ctx.fillStyle = 'rgba(14, 18, 28, 0.86)';
     ctx.beginPath();
     ctx.roundRect(px, py, pillW, pillH, 37);
     ctx.fill();
 
-    // Livery color border
     ctx.strokeStyle = this.colorHex;
     ctx.lineWidth = 4;
     ctx.stroke();
@@ -641,7 +989,6 @@ export class HoverCraftRig {
       ctx.textBaseline = 'middle';
       ctx.fillText(nameText, startX, cy, 280);
 
-      // Smash damage badge
       const badgeX = startX + nameW + 18;
       const dmgColor = getDamageColor(damage);
       ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
@@ -674,13 +1021,14 @@ export class HoverCraftRig {
     boosting: boolean;
     superBoost: boolean;
     shield: boolean;
+    heavyArmor?: boolean;
+    anchor?: boolean;
     alive: boolean;
     elapsed: number;
   }): void {
     this.root.position.set(params.x, params.y, params.z);
     this.root.visible = params.y > -28;
 
-    // Hover bobbing when near ground
     const bob =
       params.alive && params.y >= CRAFT_HOVER_HEIGHT - 0.35 && params.y <= CRAFT_HOVER_HEIGHT + 0.35
         ? Math.sin(params.elapsed * 4.4 + this.bobSeed) * 0.1
@@ -692,7 +1040,6 @@ export class HoverCraftRig {
     this.body.rotation.x = params.pitch;
     this.body.rotation.z = params.roll;
 
-    // Dual-layer thruster flame scaling
     const flicker = 0.86 + Math.sin(params.elapsed * 48 + this.bobSeed) * 0.2;
     const flameLen = params.superBoost
       ? 2.35 * flicker
@@ -701,18 +1048,21 @@ export class HoverCraftRig {
         : 0.48 * flicker;
     const flameRadius = params.superBoost ? 1.45 : params.boosting ? 1.12 : 0.72;
 
-    this.thrusterLeftOuter.scale.set(flameRadius, flameLen, flameRadius);
-    this.thrusterRightOuter.scale.set(flameRadius, flameLen, flameRadius);
-    this.thrusterLeftInner.scale.set(flameRadius * 0.85, flameLen * 0.85, flameRadius * 0.85);
-    this.thrusterRightInner.scale.set(flameRadius * 0.85, flameLen * 0.85, flameRadius * 0.85);
+    for (const outer of this.thrusterFlamesOuter) {
+      outer.scale.set(flameRadius, flameLen, flameRadius);
+    }
+    for (const inner of this.thrusterFlamesInner) {
+      inner.scale.set(flameRadius * 0.85, flameLen * 0.85, flameRadius * 0.85);
+    }
 
     this.thrusterOuterMat.uniforms.uColor.value.set(params.superBoost ? '#ffb82e' : this.colorHex);
     this.thrusterOuterMat.uniforms.uTime.value = params.elapsed;
     this.thrusterInnerMat.uniforms.uTime.value = params.elapsed;
-    this.accentEmissiveMat.emissiveIntensity = params.superBoost ? 2.2 : params.boosting ? 1.65 : 1.05;
+    this.accentEmissiveMat.emissiveIntensity = params.superBoost ? 2.2 : params.boosting ? 1.65 : 1.15;
 
-    // Keep contact shadow & repulsor light pool planted flush on stone when grounded, fade out when airborne/falling
-    const onSurface = params.alive && params.y >= CRAFT_HOVER_HEIGHT - 0.35 && params.y < CRAFT_HOVER_HEIGHT + 2.6;
+    // Grounded contact shadow + repulsor light pool
+    const onSurface =
+      params.alive && params.y >= CRAFT_HOVER_HEIGHT - 0.35 && params.y < CRAFT_HOVER_HEIGHT + 2.6;
     this.contactShadow.visible = onSurface;
     if (onSurface) {
       const groundRelY = -params.y + 0.045;
@@ -720,37 +1070,56 @@ export class HoverCraftRig {
       this.contactShadow.position.y = groundRelY;
       this.contactShadow.rotation.y = params.yaw;
       this.contactShadow.scale.setScalar(0.92 + (1 - airFade) * 0.3);
-      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.78 * airFade;
+      this.contactShadowMat.opacity = 0.78 * airFade;
 
       this.repulsorGlow.position.y = groundRelY + 0.015;
-      this.repulsorGlowMat.opacity = (params.superBoost ? 0.52 : params.boosting ? 0.42 : 0.24) * airFade;
-      this.repulsorGlowMat.color.set(params.superBoost ? '#ffc838' : this.colorHex);
+      this.repulsorGlowMat.opacity =
+        (params.superBoost ? 0.52 : params.boosting ? 0.42 : 0.24) * airFade;
+      this.repulsorGlowMat.color.set(
+        params.anchor ? '#c06cff' : params.superBoost ? '#ffc838' : this.colorHex
+      );
     } else {
       this.repulsorGlowMat.opacity = 0;
     }
 
-    // Fresnel shield energy dome animation
+    // Shield Fresnel Dome
     this.shieldMesh.visible = params.shield;
     if (params.shield) {
       this.shieldMat.uniforms.uTime.value = params.elapsed;
       this.shieldMesh.rotation.y = params.elapsed * 1.1;
-      const pulse = 1 + Math.sin(params.elapsed * 8) * 0.025;
-      this.shieldMesh.scale.setScalar(pulse);
+      this.shieldMesh.scale.setScalar(1 + Math.sin(params.elapsed * 8) * 0.025);
     }
 
-    // Overdrive twin counter-rotating rings
+    // Overdrive Rings
     this.superAuraGroup.visible = params.superBoost;
     if (params.superBoost) {
       this.superAuraRingA.rotation.z = params.elapsed * 7.5;
       this.superAuraRingB.rotation.z = -params.elapsed * 5.2;
       this.superAuraRingB.rotation.y = params.elapsed * 2.4;
-      const s = 1 + Math.sin(params.elapsed * 14) * 0.06;
-      this.superAuraGroup.scale.setScalar(s);
+      this.superAuraGroup.scale.setScalar(1 + Math.sin(params.elapsed * 14) * 0.06);
+    }
+
+    // Titan Armor Orbiting Plates
+    const hasArmor = Boolean(params.heavyArmor);
+    this.armorAuraGroup.visible = hasArmor;
+    if (hasArmor) {
+      this.armorAuraGroup.rotation.y = -params.elapsed * 2.4;
+    }
+
+    // Gravity Anchor Spinning Vortex Ring
+    const hasAnchor = Boolean(params.anchor);
+    this.anchorAuraMesh.visible = hasAnchor;
+    if (hasAnchor) {
+      this.anchorAuraMesh.rotation.z = params.elapsed * 4.5;
+      this.anchorAuraMesh.scale.setScalar(0.95 + Math.sin(params.elapsed * 9) * 0.08);
     }
   }
 
   public dispose(): void {
     this.nametagTex.dispose();
-    (this.nametagSprite.material as THREE.SpriteMaterial).dispose();
+    for (const m of this.ownedMats) m.dispose();
+    for (const g of this.ownedLocalGeos) g.dispose();
+    this.ownedMats = [];
+    this.ownedLocalGeos = [];
   }
 }

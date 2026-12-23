@@ -1,10 +1,17 @@
 import React from 'react';
 import {
+  Activity,
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   Flame,
+  Gauge,
+  Globe,
   LogOut,
+  Magnet,
   Shield,
+  ShieldPlus,
   Users,
   Volume2,
   VolumeX,
@@ -13,44 +20,71 @@ import {
 } from 'lucide-react';
 import { POWERUP_META } from '../game/constants';
 import { getDamageColor } from '../game/craft';
-import type { HudSnapshot, PowerUpType } from '../types/game';
+import type { HudSnapshot, PowerUpType, QualityTier } from '../types/game';
 
 interface HudOverlayProps {
   hud: HudSnapshot;
   modeLabel: string;
   muted: boolean;
   touch: boolean;
+  quality: QualityTier;
+  showFps: boolean;
   onToggleMute: () => void;
-  onCycleSpectator: () => void;
+  onCycleQuality: () => void;
+  onToggleFps: () => void;
+  onSpectatorPrev: () => void;
+  onSpectatorNext: () => void;
+  onSpectatorOverview: () => void;
   onExitMatch: () => void;
 }
 
 function PowerUpIcon({ type, className }: { type: PowerUpType; className?: string }) {
   if (type === 'shockwave') return <Waves className={className} />;
   if (type === 'super_boost') return <Flame className={className} />;
+  if (type === 'heavy_armor') return <ShieldPlus className={className} />;
+  if (type === 'anchor') return <Magnet className={className} />;
   return <Shield className={className} />;
 }
+
+const QUALITY_SHORT: Record<QualityTier, string> = {
+  low: 'LOW',
+  medium: 'MED',
+  high: 'HIGH',
+};
 
 export const HudOverlay: React.FC<HudOverlayProps> = ({
   hud,
   modeLabel,
   muted,
   touch,
+  quality,
+  showFps,
   onToggleMute,
-  onCycleSpectator,
+  onCycleQuality,
+  onToggleFps,
+  onSpectatorPrev,
+  onSpectatorNext,
+  onSpectatorOverview,
   onExitMatch,
 }) => {
   const heldMeta = hud.heldPowerUp ? POWERUP_META[hud.heldPowerUp] : null;
   const dmgColor = getDamageColor(hud.damage);
   const dangerDamage = hud.damage >= 100;
+  const fpsColor =
+    hud.fps >= 50 ? 'text-emerald-300' : hud.fps >= 30 ? 'text-amber-300' : 'text-rose-300';
+  const hasAnyActiveBuff =
+    hud.superBoostRemaining > 0 ||
+    hud.shieldRemaining > 0 ||
+    hud.heavyArmorRemaining > 0 ||
+    hud.anchorRemaining > 0;
 
   return (
     <div className="safe-pad pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
       {/* Top Bar */}
       <div className="flex items-start justify-between gap-2 sm:gap-4">
-        {/* Top-Left: Alive Count, Mobile Damage %, & Mode */}
+        {/* Top-Left: Alive Count, Map + Phase Badge, Mobile Damage %, & Optional FPS */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#111622]/72 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
+          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#111622]/76 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
             <Users className="h-4 w-4 text-cyan-300" />
             <div className="font-display text-sm font-bold text-white">
               {hud.aliveCount}
@@ -61,11 +95,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </span>
           </div>
 
-          {/* Mobile Smash Damage % Pill (always visible without crowding thumb controls) */}
+          {/* Mobile Smash Damage % Pill */}
           {touch && hud.localAlive && (
             <div
-              className={`flex items-baseline gap-1 rounded-xl border bg-[#111622]/80 px-3 py-1.5 backdrop-blur-md ${
-                dangerDamage ? 'animate-pulse border-rose-400/70 shadow-[0_0_16px_rgba(255,51,85,0.45)]' : 'border-white/15'
+              className={`flex items-baseline gap-1 rounded-xl border bg-[#111622]/82 px-3 py-1.5 backdrop-blur-md ${
+                dangerDamage
+                  ? 'animate-pulse border-rose-400/70 shadow-[0_0_16px_rgba(255,51,85,0.45)]'
+                  : 'border-white/15'
               }`}
             >
               <span className="font-display text-lg font-black leading-none" style={{ color: dmgColor }}>
@@ -75,19 +111,66 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </div>
           )}
 
-          <div className="hidden rounded-xl border border-white/12 bg-[#111622]/65 px-3 py-2 text-xs font-semibold tracking-wider text-amber-200 uppercase backdrop-blur-md sm:block">
-            {modeLabel}
+          {/* Map & Phase Indicator */}
+          <div className="hidden items-center gap-2 rounded-xl border border-white/12 bg-[#111622]/70 px-3 py-2 text-xs backdrop-blur-md sm:flex">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{
+                backgroundColor: hud.mapBadgeColor,
+                boxShadow: `0 0 8px ${hud.mapBadgeColor}`,
+              }}
+            />
+            <span className="font-bold tracking-wide text-white">{hud.mapName}</span>
+            <span className="text-white/30">·</span>
+            <span
+              className={`font-semibold tracking-wider uppercase ${
+                hud.shrinkPhaseLabel === 'Sudden Death!' ? 'text-rose-300' : 'text-amber-200/90'
+              }`}
+            >
+              {hud.shrinkPhaseLabel}
+            </span>
+            <span className="hidden text-white/30 lg:inline">·</span>
+            <span className="hidden text-[11px] font-medium text-white/55 lg:inline">{modeLabel}</span>
           </div>
+
+          {/* Optional Live FPS Counter */}
+          {showFps && (
+            <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#111622]/78 px-2.5 py-2 font-mono text-xs font-bold backdrop-blur-md">
+              <Activity className={`h-3.5 w-3.5 ${fpsColor}`} />
+              <span className={fpsColor}>{hud.fps} FPS</span>
+            </div>
+          )}
         </div>
 
-        {/* Top-Right: Kill Feed + Audio / Exit Controls */}
+        {/* Top-Right: Quality / FPS / Audio / Exit Controls + Kill Feed */}
         <div className="flex flex-col items-end gap-2">
-          <div className="pointer-events-auto flex items-center gap-2">
+          <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={onCycleQuality}
+              title={`Graphics Quality: ${QUALITY_SHORT[quality]} (click to cycle)`}
+              className="flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111622]/75 px-2.5 text-[11px] font-bold tracking-wider text-white/85 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95 sm:h-9"
+            >
+              <Gauge className="h-3.5 w-3.5 text-amber-300" />
+              <span>{QUALITY_SHORT[quality]}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleFps}
+              title={showFps ? 'Hide FPS Counter' : 'Show FPS Counter'}
+              className={`flex h-11 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold tracking-wider backdrop-blur-md transition active:scale-95 sm:h-9 ${
+                showFps
+                  ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200'
+                  : 'border-white/15 bg-[#111622]/75 text-white/70 hover:border-white/30'
+              }`}
+            >
+              <span>FPS</span>
+            </button>
             <button
               type="button"
               onClick={onToggleMute}
               title={muted ? 'Unmute (M)' : 'Mute (M)'}
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#111622]/72 text-white/85 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95 sm:h-9 sm:w-9"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#111622]/75 text-white/85 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95 sm:h-9 sm:w-9"
             >
               {muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4 text-cyan-300" />}
             </button>
@@ -95,7 +178,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               type="button"
               onClick={onExitMatch}
               title="Exit to Lobby"
-              className="flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111622]/72 px-3 text-xs font-semibold text-white/80 backdrop-blur-md transition hover:border-rose-400/50 hover:text-rose-200 active:scale-95 sm:h-9"
+              className="flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111622]/75 px-3 text-xs font-semibold text-white/80 backdrop-blur-md transition hover:border-rose-400/50 hover:text-rose-200 active:scale-95 sm:h-9"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Menu</span>
@@ -124,7 +207,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     <span className="font-bold" style={{ color: evt.victimColor }}>
                       {evt.victimName}
                     </span>
-                    <span className="text-white/55">dropped into the clouds</span>
+                    <span className="text-white/55">dropped into the abyss</span>
                   </>
                 )}
               </div>
@@ -147,38 +230,50 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       <div className="flex items-end justify-between gap-4">
         {/* Bottom-Left Controls Hint */}
         <div
-          className={`hidden rounded-xl border border-white/10 bg-[#111622]/60 px-3 py-2 text-[11px] text-white/65 backdrop-blur-md ${
+          className={`hidden rounded-xl border border-white/10 bg-[#111622]/62 px-3 py-2 text-[11px] text-white/65 backdrop-blur-md ${
             touch ? '' : 'md:block'
           }`}
         >
-          <span className="font-mono text-white">WASD / Arrows</span> Steer &nbsp;·&nbsp;{' '}
-          <span className="font-mono text-cyan-200">SPACE</span> Boost &nbsp;·&nbsp;{' '}
+          <span className="font-mono text-white">WASD</span> Steer &nbsp;·&nbsp;{' '}
+          <span className="font-mono text-cyan-200">SPACE</span> Boost / Edge Dash &nbsp;·&nbsp;{' '}
           <span className="font-mono text-amber-200">SHIFT / E</span> Power-Up
         </div>
 
         {/* Bottom-Center: Active Controls HUD or Spectator Banner */}
-        <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-2.5 md:mx-0">
+        <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-2 md:mx-0">
           {hud.localAlive ? (
             <>
               {/* Active Timed Buff Pills */}
-              {(hud.superBoostRemaining > 0 || hud.shieldRemaining > 0) && (
+              {hasAnyActiveBuff && (
                 <div
                   className={
                     touch
-                      ? 'fixed top-[6.5rem] left-1/2 flex -translate-x-1/2 items-center gap-2'
-                      : 'flex items-center gap-2'
+                      ? 'fixed top-[6.5rem] left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2'
+                      : 'flex flex-wrap items-center justify-center gap-2'
                   }
                 >
                   {hud.superBoostRemaining > 0 && (
                     <div className="flex items-center gap-1.5 rounded-full border border-amber-300/60 bg-amber-400/25 px-3 py-1 text-xs font-bold text-amber-100 shadow-[0_0_16px_rgba(255,208,0,0.4)] backdrop-blur-md">
                       <Flame className="h-3.5 w-3.5 text-amber-300" />
-                      OVERDRIVE {hud.superBoostRemaining.toFixed(1)}s
+                      TURBO {hud.superBoostRemaining.toFixed(1)}s
                     </div>
                   )}
                   {hud.shieldRemaining > 0 && (
                     <div className="flex items-center gap-1.5 rounded-full border border-emerald-300/60 bg-emerald-400/25 px-3 py-1 text-xs font-bold text-emerald-100 shadow-[0_0_16px_rgba(0,255,166,0.4)] backdrop-blur-md">
                       <Shield className="h-3.5 w-3.5 text-emerald-300" />
                       SHIELD {hud.shieldRemaining.toFixed(1)}s
+                    </div>
+                  )}
+                  {hud.heavyArmorRemaining > 0 && (
+                    <div className="flex items-center gap-1.5 rounded-full border border-slate-300/60 bg-slate-300/20 px-3 py-1 text-xs font-bold text-slate-100 shadow-[0_0_16px_rgba(203,213,225,0.35)] backdrop-blur-md">
+                      <ShieldPlus className="h-3.5 w-3.5 text-slate-200" />
+                      ARMOR {hud.heavyArmorRemaining.toFixed(1)}s
+                    </div>
+                  )}
+                  {hud.anchorRemaining > 0 && (
+                    <div className="flex items-center gap-1.5 rounded-full border border-fuchsia-300/60 bg-fuchsia-500/25 px-3 py-1 text-xs font-bold text-fuchsia-100 shadow-[0_0_16px_rgba(192,108,255,0.45)] backdrop-blur-md">
+                      <Magnet className="h-3.5 w-3.5 text-fuchsia-300" />
+                      ANCHOR {hud.anchorRemaining.toFixed(1)}s
                     </div>
                   )}
                 </div>
@@ -208,14 +303,29 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   </div>
                 </div>
 
-                {/* Boost Stamina Bar */}
+                {/* Boost Stamina + Edge-Recovery Dash Bar */}
                 <div className="flex-1">
                   <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold tracking-wider uppercase">
                     <span className="inline-flex items-center gap-1 text-cyan-200">
                       <Zap className="h-3.5 w-3.5 text-cyan-300" />
                       Boost
                     </span>
-                    <span className="font-mono text-white/75">{Math.round(hud.stamina)}%</span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider ${
+                          hud.recoveryReady
+                            ? 'bg-cyan-400/20 text-cyan-200'
+                            : 'bg-white/8 text-white/45'
+                        }`}
+                      >
+                        {hud.recoveryReady
+                          ? 'DASH READY'
+                          : hud.recoveryCooldownRemaining > 0
+                            ? `DASH ${hud.recoveryCooldownRemaining.toFixed(1)}s`
+                            : 'LOW FUEL'}
+                      </span>
+                      <span className="font-mono text-white/75">{Math.round(hud.stamina)}%</span>
+                    </div>
                   </div>
                   <div className="h-3 w-full overflow-hidden rounded-full bg-white/10 p-0.5">
                     <div
@@ -266,29 +376,69 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </div>
             </>
           ) : (
-            /* Eliminated Spectator Banner */
-            <div className="pointer-events-auto flex w-full items-center justify-between gap-3 rounded-2xl border border-rose-400/35 bg-[#111622]/82 px-4 py-3 backdrop-blur-xl">
+            /* Enhanced Eliminated Spectator Banner */
+            <div className="pointer-events-auto flex w-full flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-rose-400/35 bg-[#111622]/85 px-4 py-3 backdrop-blur-xl">
               <div className="flex items-center gap-2.5">
-                <Eye className="h-4 w-4 text-cyan-300" />
+                <Eye className="h-4 w-4 shrink-0 text-cyan-300" />
                 <div>
-                  <div className="text-xs font-extrabold tracking-wider text-rose-300 uppercase">
-                    Eliminated — Spectating
+                  <div className="text-[11px] font-extrabold tracking-wider text-rose-300 uppercase">
+                    Eliminated — Spectating ({hud.aliveCount} left)
                   </div>
-                  <div className="text-xs text-white/75">
-                    Camera:{' '}
-                    <span className="font-semibold text-white">
-                      {hud.spectatingName ? `Following ${hud.spectatingName}` : 'Arena Overview'}
-                    </span>
+                  <div className="mt-0.5 flex items-center gap-2 text-xs text-white/80">
+                    {hud.spectatingName ? (
+                      <>
+                        <span
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{
+                            backgroundColor: hud.spectatingColor ?? '#38bdf8',
+                            boxShadow: `0 0 8px ${hud.spectatingColor ?? '#38bdf8'}`,
+                          }}
+                        />
+                        <span className="font-bold text-white">{hud.spectatingName}</span>
+                        <span
+                          className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[11px] font-extrabold"
+                          style={{ color: getDamageColor(hud.spectatingDamage) }}
+                        >
+                          {hud.spectatingDamage}%
+                        </span>
+                      </>
+                    ) : (
+                      <span className="font-semibold text-cyan-100">Overhead Arena Overview</span>
+                    )}
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={onCycleSpectator}
-                className="shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-3 py-2.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/30 active:scale-95 sm:py-1.5"
-              >
-                {touch ? 'Switch Cam' : 'Switch Cam [Tab]'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onSpectatorPrev}
+                  title="Previous Pilot"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-400/35 bg-cyan-500/18 text-cyan-100 transition hover:bg-cyan-500/30 active:scale-95"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onSpectatorOverview}
+                  title="Overhead Arena View"
+                  className={`flex h-9 items-center gap-1 rounded-lg border px-2.5 text-xs font-bold transition active:scale-95 ${
+                    hud.spectatingName === null
+                      ? 'border-amber-300/60 bg-amber-400/25 text-amber-100'
+                      : 'border-white/15 bg-white/8 text-white/75 hover:bg-white/15'
+                  }`}
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Overview</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onSpectatorNext}
+                  title="Next Pilot (Tab)"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-400/35 bg-cyan-500/18 text-cyan-100 transition hover:bg-cyan-500/30 active:scale-95"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           )}
         </div>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Activity,
   Bot,
   Check,
   Copy,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { MAX_PLAYERS, NEON_COLORS } from '../game/constants';
 import { buildInviteLink, normalizeRoomCode } from '../net/room';
+import type { QualityTier } from '../types/game';
 import type { RoomStatusSnapshot } from '../types/net';
 
 interface LobbyScreenProps {
@@ -30,6 +32,9 @@ interface LobbyScreenProps {
   roomStatus: RoomStatusSnapshot;
   muted: boolean;
   touch: boolean;
+  quality: QualityTier;
+  showFps: boolean;
+  fps: number;
   onNicknameChange: (name: string) => void;
   onColorChange: (hex: string) => void;
   onJoinCodeInputChange: (code: string) => void;
@@ -40,7 +45,15 @@ interface LobbyScreenProps {
   onStartMultiplayerMatch: () => void;
   onStartSoloMode: () => void;
   onToggleMute: () => void;
+  onQualityChange: (tier: QualityTier) => void;
+  onToggleFps: () => void;
 }
+
+const QUALITY_OPTIONS: Array<{ id: QualityTier; label: string }> = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Med' },
+  { id: 'high', label: 'High' },
+];
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   nickname,
@@ -50,6 +63,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   roomStatus,
   muted,
   touch,
+  quality,
+  showFps,
+  fps,
   onNicknameChange,
   onColorChange,
   onJoinCodeInputChange,
@@ -60,6 +76,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onStartMultiplayerMatch,
   onStartSoloMode,
   onToggleMute,
+  onQualityChange,
+  onToggleFps,
 }) => {
   const [copied, setCopied] = useState(false);
   const canFullscreen =
@@ -107,7 +125,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <div className="pointer-events-auto flex flex-col items-start">
           <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#111622]/65 px-3 py-1 text-[10px] font-medium tracking-wider text-amber-300 uppercase backdrop-blur-md sm:text-xs [@media(max-height:500px)]:hidden">
             <Sparkles className="h-3.5 w-3.5" />
-            Serverless 3D P2P Arena
+            5 Random 3D Worlds · Serverless P2P
           </div>
           <div className="relative mt-1.5 inline-block [@media(max-height:500px)]:mt-0">
             <div className="pointer-events-none absolute -inset-x-4 -inset-y-2 rounded-2xl bg-[radial-gradient(ellipse_at_center,rgba(12,16,26,0.72)_0%,rgba(12,16,26,0)_74%)]" />
@@ -116,11 +134,50 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </h1>
           </div>
           <p className="mt-1.5 inline-block rounded-lg border border-white/10 bg-[#111622]/70 px-2.5 py-1 text-xs font-medium text-amber-50/90 backdrop-blur-md sm:text-sm [@media(max-height:500px)]:hidden">
-            Build damage %, boost-ram &amp; launch rivals off the crumbling Sky Colosseum.
+            Build damage %, boost-ram &amp; launch rivals across 5 shifting sky arenas.
           </p>
         </div>
 
-        <div className="pointer-events-auto flex shrink-0 items-center gap-2">
+        <div className="pointer-events-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+          {/* Graphics Quality Toggle (Low / Med / High) */}
+          <div
+            title="Graphics Quality"
+            className="flex items-center rounded-xl border border-white/15 bg-[#111622]/74 p-1 backdrop-blur-md"
+          >
+            {QUALITY_OPTIONS.map((opt) => {
+              const active = quality === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onQualityChange(opt.id)}
+                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold tracking-wider uppercase transition ${
+                    active
+                      ? 'bg-amber-400/25 text-amber-200 shadow-sm'
+                      : 'text-white/55 hover:text-white/85'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* FPS Counter Toggle */}
+          <button
+            type="button"
+            onClick={onToggleFps}
+            title={showFps ? 'Hide FPS Counter' : 'Show FPS Counter'}
+            className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold backdrop-blur-md transition active:scale-95 ${
+              showFps
+                ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200'
+                : 'border-white/15 bg-[#111622]/72 text-white/75 hover:border-white/30'
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            <span className="font-mono">{showFps ? `${fps} FPS` : 'FPS'}</span>
+          </button>
+
           {canFullscreen && (
             <button
               type="button"
@@ -268,7 +325,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-fuchsia-400/35 bg-gradient-to-r from-fuchsia-500/25 to-orange-500/25 px-4 py-3 text-sm font-bold text-white transition hover:border-fuchsia-300/60 hover:from-fuchsia-500/35 hover:to-orange-500/35 active:scale-[0.98]"
               >
                 <Bot className="h-4 w-4 text-fuchsia-300" />
-                Solo Practice / Bot Mode (6 Crafts)
+                Solo Practice / Bot Mode (8 Crafts · Random Maps)
               </button>
             </div>
           )}
@@ -480,7 +537,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <span className="rounded bg-white/12 px-2 py-0.5 font-mono text-[11px] text-white">WASD / Arrows</span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-white/65">Ram Boost</span>
+              <span className="text-white/65">Boost &amp; Edge Dash</span>
               <span className="rounded bg-white/12 px-2 py-0.5 font-mono text-[11px] text-cyan-200">SPACE</span>
             </div>
             <div className="flex items-center justify-between gap-3">
@@ -490,14 +547,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </div>
           <div className="mt-3.5 space-y-2 border-t border-white/10 pt-3 text-[11px] leading-relaxed text-white/65">
             <p>
-              <span className="font-semibold text-white">Smash Knockback:</span> Everyone starts at{' '}
-              <span className="font-bold text-white">0%</span>. Every hit raises your{' '}
-              <span className="font-bold text-amber-300">%</span> — the higher it climbs, the farther you fly!
+              <span className="font-semibold text-white">5 Random Worlds:</span> Every match rotates
+              maps with unique 3D vehicles &amp; a giant 169-tile arena.
             </p>
             <p>
-              Grab glowing orbs for <span className="font-semibold text-cyan-300">Shockwave</span> (huge radial blast),{' '}
-              <span className="font-semibold text-amber-300">Overdrive</span> (2× ram + heavy armor), or{' '}
-              <span className="font-semibold text-emerald-300">Aegis Shield</span> (stops slides &amp; bounces attackers)!
+              <span className="font-semibold text-white">Edge Recovery:</span> Knocked off or stunned?
+              Aim inward and tap <span className="font-semibold text-cyan-300">SPACE</span> to Recovery Dash back!
+            </p>
+            <p>
+              Collect <span className="font-semibold text-cyan-300">Shockwave</span>,{' '}
+              <span className="font-semibold text-amber-300">Turbo</span>,{' '}
+              <span className="font-semibold text-emerald-300">Aegis Shield</span>,{' '}
+              <span className="font-semibold text-slate-200">Titan Armor</span>, or{' '}
+              <span className="font-semibold text-fuchsia-300">Magnet Anchor</span>!
             </p>
           </div>
         </div>

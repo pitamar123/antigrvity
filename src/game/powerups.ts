@@ -9,48 +9,104 @@ export interface PowerUpArtifactVisual {
   spinB: THREE.Object3D;
   sigil: THREE.Mesh;
   orb: PowerUpOrb;
+  dispose: () => void;
 }
 
-let bronzeMat: THREE.MeshStandardMaterial | null = null;
-let goldMat: THREE.MeshStandardMaterial | null = null;
-let darkBronzeMat: THREE.MeshStandardMaterial | null = null;
-let sigilGeo: THREE.PlaneGeometry | null = null;
+interface SharedArtifactAssets {
+  bronzeMat: THREE.MeshStandardMaterial;
+  goldMat: THREE.MeshStandardMaterial;
+  steelMat: THREE.MeshStandardMaterial;
+  darkBronzeMat: THREE.MeshStandardMaterial;
+  sigilGeo: THREE.PlaneGeometry;
+  octaGeo: THREE.OctahedronGeometry;
+  torusA: THREE.TorusGeometry;
+  torusB: THREE.TorusGeometry;
+  torusHex: THREE.TorusGeometry;
+  boltGeo: THREE.ExtrudeGeometry;
+  wingGeo: THREE.ExtrudeGeometry;
+  shieldGeo: THREE.ExtrudeGeometry;
+  armorCoreGeo: THREE.DodecahedronGeometry;
+  anchorBarGeo: THREE.BoxGeometry;
+  anchorArcGeo: THREE.TorusGeometry;
+}
 
-function getSharedArtifactAssets() {
-  if (!bronzeMat) {
-    bronzeMat = new THREE.MeshStandardMaterial({
-      color: 0xc29244,
-      roughness: 0.28,
-      metalness: 0.88,
-    });
-  }
-  if (!goldMat) {
-    goldMat = new THREE.MeshStandardMaterial({
-      color: 0xe8bc5a,
-      roughness: 0.22,
-      metalness: 0.9,
-    });
-  }
-  if (!darkBronzeMat) {
-    darkBronzeMat = new THREE.MeshStandardMaterial({
-      color: 0x3b332b,
-      roughness: 0.44,
-      metalness: 0.78,
-    });
-  }
-  if (!sigilGeo) {
-    sigilGeo = new THREE.PlaneGeometry(2.3, 2.3);
-    sigilGeo.rotateX(-Math.PI / 2);
-  }
-  return { bronzeMat, goldMat, darkBronzeMat, sigilGeo };
+let sharedAssets: SharedArtifactAssets | null = null;
+
+function getSharedArtifactAssets(): SharedArtifactAssets {
+  if (sharedAssets) return sharedAssets;
+
+  const sigilGeo = new THREE.PlaneGeometry(2.3, 2.3);
+  sigilGeo.rotateX(-Math.PI / 2);
+
+  const boltShape = new THREE.Shape();
+  boltShape.moveTo(0.14, 0.82);
+  boltShape.lineTo(-0.34, 0.08);
+  boltShape.lineTo(0.02, 0.08);
+  boltShape.lineTo(-0.18, -0.82);
+  boltShape.lineTo(0.38, -0.05);
+  boltShape.lineTo(0.02, -0.05);
+  boltShape.closePath();
+  const boltGeo = new THREE.ExtrudeGeometry(boltShape, {
+    depth: 0.16,
+    bevelEnabled: true,
+    bevelThickness: 0.035,
+    bevelSize: 0.025,
+    bevelSegments: 1,
+  });
+  boltGeo.translate(0, 0, -0.08);
+
+  const wingShape = new THREE.Shape();
+  wingShape.moveTo(0.28, -0.15);
+  wingShape.lineTo(0.95, 0.42);
+  wingShape.lineTo(0.82, 0.1);
+  wingShape.lineTo(0.98, 0.05);
+  wingShape.lineTo(0.68, -0.25);
+  wingShape.lineTo(0.28, -0.35);
+  wingShape.closePath();
+  const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.08, bevelEnabled: false });
+  wingGeo.translate(0, 0, -0.04);
+
+  const shieldShape = new THREE.Shape();
+  shieldShape.moveTo(0, 0.78);
+  shieldShape.lineTo(0.58, 0.46);
+  shieldShape.quadraticCurveTo(0.56, -0.24, 0, -0.8);
+  shieldShape.quadraticCurveTo(-0.56, -0.24, -0.58, 0.46);
+  shieldShape.closePath();
+  const shieldGeo = new THREE.ExtrudeGeometry(shieldShape, {
+    depth: 0.14,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 1,
+  });
+  shieldGeo.translate(0, 0, -0.07);
+
+  sharedAssets = {
+    bronzeMat: new THREE.MeshStandardMaterial({ color: 0xc29244, roughness: 0.28, metalness: 0.88 }),
+    goldMat: new THREE.MeshStandardMaterial({ color: 0xe8bc5a, roughness: 0.22, metalness: 0.9 }),
+    steelMat: new THREE.MeshStandardMaterial({ color: 0xd0d8e6, roughness: 0.22, metalness: 0.92 }),
+    darkBronzeMat: new THREE.MeshStandardMaterial({ color: 0x3b332b, roughness: 0.44, metalness: 0.78 }),
+    sigilGeo,
+    octaGeo: new THREE.OctahedronGeometry(0.44, 0),
+    torusA: new THREE.TorusGeometry(0.78, 0.065, 8, 22),
+    torusB: new THREE.TorusGeometry(0.96, 0.055, 8, 22),
+    torusHex: new THREE.TorusGeometry(0.98, 0.055, 6, 6),
+    boltGeo,
+    wingGeo,
+    shieldGeo,
+    armorCoreGeo: new THREE.DodecahedronGeometry(0.52, 0),
+    anchorBarGeo: new THREE.BoxGeometry(0.18, 1.18, 0.18),
+    anchorArcGeo: new THREE.TorusGeometry(0.52, 0.1, 8, 16, Math.PI),
+  };
+  return sharedAssets;
 }
 
 /**
- * Creates sculpted Greco-Roman sky-relic artifacts hovering over an etched rune ground sigil.
+ * Creates bespoke sculpted 3D relics for all 5 power-ups with shared static geometries
+ * and clean per-instance material disposal.
  */
 export function createPowerUpArtifact(orb: PowerUpOrb): PowerUpArtifactVisual {
-  const { bronzeMat: bronze, goldMat: gold, darkBronzeMat: darkBronze, sigilGeo: sGeo } =
-    getSharedArtifactAssets();
+  const assets = getSharedArtifactAssets();
   const meta = POWERUP_META[orb.type];
   const accent = new THREE.Color(meta.color);
 
@@ -61,20 +117,19 @@ export function createPowerUpArtifact(orb: PowerUpOrb): PowerUpArtifactVisual {
     color: accent,
     emissive: accent,
     emissiveIntensity: 1.55,
-    roughness: 0.14,
-    metalness: 0.3,
+    roughness: 0.16,
+    metalness: 0.32,
   });
 
-  // Subtle etched ground rune sigil resting just above the hex stone
   const sigilMat = new THREE.MeshBasicMaterial({
     map: getGroundSigilTexture(),
     color: accent,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.74,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const sigil = new THREE.Mesh(sGeo, sigilMat);
+  const sigil = new THREE.Mesh(assets.sigilGeo, sigilMat);
   sigil.position.y = -1.32;
   root.add(sigil);
 
@@ -84,106 +139,72 @@ export function createPowerUpArtifact(orb: PowerUpOrb): PowerUpArtifactVisual {
 
   const type: PowerUpType = orb.type;
   if (type === 'shockwave') {
-    // Greco-Roman Armillary Astrolabe with glowing sapphire-cyan core crystal
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), crystalMat);
-    spinA.add(core);
-
-    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.065, 8, 24), gold);
-    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.055, 8, 24), bronze);
+    const core = new THREE.Mesh(assets.octaGeo, crystalMat);
+    const ring1 = new THREE.Mesh(assets.torusA, assets.goldMat);
+    const ring2 = new THREE.Mesh(assets.torusB, assets.bronzeMat);
     ring2.rotation.x = Math.PI / 2;
-    const ring3 = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.045, 6, 20), darkBronze);
-    ring3.rotation.y = Math.PI / 3;
-    spinA.add(ring1, ring3);
+    spinA.add(core, ring1);
     spinB.add(ring2);
-
-    const pinGeo = new THREE.ConeGeometry(0.1, 0.28, 6);
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2;
-      const pin = new THREE.Mesh(pinGeo, gold);
-      pin.position.set(Math.cos(a) * 1.05, 0, Math.sin(a) * 1.05);
-      pin.rotation.z = -Math.PI / 2;
-      pin.rotation.y = -a;
-      spinB.add(pin);
-    }
   } else if (type === 'super_boost') {
-    // Sculpted Golden Winged Thunderbolt Relic inside a brushed bronze turbine wreath
-    const boltShape = new THREE.Shape();
-    boltShape.moveTo(0.14, 0.82);
-    boltShape.lineTo(-0.34, 0.08);
-    boltShape.lineTo(0.02, 0.08);
-    boltShape.lineTo(-0.18, -0.82);
-    boltShape.lineTo(0.38, -0.05);
-    boltShape.lineTo(0.02, -0.05);
-    boltShape.closePath();
-
-    const boltGeo = new THREE.ExtrudeGeometry(boltShape, {
-      depth: 0.16,
-      bevelEnabled: true,
-      bevelThickness: 0.035,
-      bevelSize: 0.025,
-      bevelSegments: 1,
-    });
-    boltGeo.translate(0, 0, -0.08);
-
-    const bolt = new THREE.Mesh(boltGeo, crystalMat);
-    const boltRim = new THREE.Mesh(boltGeo, gold);
+    const bolt = new THREE.Mesh(assets.boltGeo, crystalMat);
+    const boltRim = new THREE.Mesh(assets.boltGeo, assets.goldMat);
     boltRim.scale.set(1.12, 1.06, 0.55);
-    spinA.add(boltRim, bolt);
+    const rWing = new THREE.Mesh(assets.wingGeo, assets.goldMat);
+    const lWing = new THREE.Mesh(assets.wingGeo, assets.goldMat);
+    lWing.scale.x = -1;
+    spinA.add(boltRim, bolt, rWing, lWing);
 
-    // Sculpted pair of swept bronze laurel-wings flanking the thunderbolt
-    const wingShape = new THREE.Shape();
-    wingShape.moveTo(0.28, -0.15);
-    wingShape.lineTo(0.95, 0.42);
-    wingShape.lineTo(0.82, 0.1);
-    wingShape.lineTo(0.98, 0.05);
-    wingShape.lineTo(0.68, -0.25);
-    wingShape.lineTo(0.28, -0.35);
-    wingShape.closePath();
-    const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.08, bevelEnabled: false });
-    wingGeo.translate(0, 0, -0.04);
-
-    const rightWing = new THREE.Mesh(wingGeo, gold);
-    const leftWing = new THREE.Mesh(wingGeo, gold);
-    leftWing.scale.x = -1;
-    spinA.add(rightWing, leftWing);
-
-    const wreath = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.05, 6, 24), bronze);
+    const wreath = new THREE.Mesh(assets.torusB, assets.bronzeMat);
     wreath.rotation.x = Math.PI / 2.3;
     spinB.add(wreath);
-  } else {
-    // Sculpted Bronze-and-Emerald Aegis Buckler with raised central boss
-    const shieldShape = new THREE.Shape();
-    shieldShape.moveTo(0, 0.78);
-    shieldShape.lineTo(0.58, 0.46);
-    shieldShape.quadraticCurveTo(0.56, -0.24, 0, -0.8);
-    shieldShape.quadraticCurveTo(-0.56, -0.24, -0.58, 0.46);
-    shieldShape.closePath();
+  } else if (type === 'shield') {
+    const frame = new THREE.Mesh(assets.shieldGeo, assets.goldMat);
+    frame.scale.set(1.14, 1.1, 0.72);
+    const plate = new THREE.Mesh(assets.shieldGeo, crystalMat);
+    spinA.add(frame, plate);
 
-    const shieldGeo = new THREE.ExtrudeGeometry(shieldShape, {
-      depth: 0.14,
-      bevelEnabled: true,
-      bevelThickness: 0.04,
-      bevelSize: 0.03,
-      bevelSegments: 1,
-    });
-    shieldGeo.translate(0, 0, -0.07);
-
-    const bronzeFrame = new THREE.Mesh(shieldGeo, gold);
-    bronzeFrame.scale.set(1.14, 1.1, 0.72);
-    const emeraldPlate = new THREE.Mesh(shieldGeo, crystalMat);
-    const boss = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), gold);
-    boss.scale.set(1, 1, 0.6);
-    boss.position.z = 0.11;
-    const bossBack = boss.clone();
-    bossBack.position.z = -0.11;
-    spinA.add(bronzeFrame, emeraldPlate, boss, bossBack);
-
-    const runeRing = new THREE.Mesh(new THREE.TorusGeometry(0.98, 0.05, 6, 6), bronze);
+    const runeRing = new THREE.Mesh(assets.torusHex, assets.bronzeMat);
     runeRing.rotation.x = Math.PI / 2;
     spinB.add(runeRing);
+  } else if (type === 'heavy_armor') {
+    // Faceted Steel-and-Gold Titan Juggernaut Core inside twin heavy hex rings
+    const core = new THREE.Mesh(assets.armorCoreGeo, assets.steelMat);
+    const innerGlow = new THREE.Mesh(assets.octaGeo, crystalMat);
+    innerGlow.scale.setScalar(1.18);
+    spinA.add(core, innerGlow);
+
+    const hex1 = new THREE.Mesh(assets.torusHex, assets.goldMat);
+    const hex2 = new THREE.Mesh(assets.torusHex, assets.steelMat);
+    hex2.rotation.x = Math.PI / 2;
+    spinB.add(hex1, hex2);
+  } else {
+    // Magnet / Gravity Anchor: Sculpted glowing violet anchor + magnetic vortex halo
+    const shaft = new THREE.Mesh(assets.anchorBarGeo, assets.goldMat);
+    const cross = new THREE.Mesh(assets.anchorBarGeo, assets.goldMat);
+    cross.rotation.z = Math.PI / 2;
+    cross.scale.set(0.85, 0.58, 0.85);
+    cross.position.y = 0.28;
+    const fluke = new THREE.Mesh(assets.anchorArcGeo, crystalMat);
+    fluke.rotation.z = Math.PI;
+    fluke.position.y = -0.12;
+    spinA.add(shaft, cross, fluke);
+
+    const halo = new THREE.Mesh(assets.torusB, crystalMat);
+    halo.rotation.x = Math.PI / 2;
+    spinB.add(halo);
   }
 
-  return { group: root, spinA, spinB, sigil, orb };
+  return {
+    group: root,
+    spinA,
+    spinB,
+    sigil,
+    orb,
+    dispose: () => {
+      crystalMat.dispose();
+      sigilMat.dispose();
+    },
+  };
 }
 
 export function animatePowerUpArtifact(
@@ -193,13 +214,12 @@ export function animatePowerUpArtifact(
 ): void {
   const bob = Math.sin(elapsed * 2.8 + vis.orb.x * 0.7) * 0.2;
   vis.group.position.y = 1.42 + bob;
-  vis.sigil.position.y = -(1.38 + bob); // keep sigil planted cleanly on stone floor
+  vis.sigil.position.y = -(1.38 + bob);
   vis.sigil.rotation.z = elapsed * 0.5;
   vis.spinA.rotation.y = elapsed * 1.9;
   vis.spinB.rotation.y = -elapsed * 1.5;
   vis.spinB.rotation.x = Math.sin(elapsed * 2.0 + vis.orb.z) * 0.32;
 
-  // Hide/cull artifact if the camera passes right next to it so it never clips into the foreground lens
   if (cameraPos) {
     const distSq = vis.group.position.distanceToSquared(cameraPos);
     vis.group.visible = distSq > 14.0;

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Flame, Shield, Waves, Zap } from 'lucide-react';
+import { Flame, Magnet, Shield, ShieldPlus, Waves, Zap } from 'lucide-react';
 import { POWERUP_META } from '../game/constants';
 import type { HudSnapshot, PowerUpType } from '../types/game';
 
@@ -15,6 +15,8 @@ const STICK_RADIUS = 56; // px the knob can travel from the base center
 function PowerUpIcon({ type, className }: { type: PowerUpType; className?: string }) {
   if (type === 'shockwave') return <Waves className={className} />;
   if (type === 'super_boost') return <Flame className={className} />;
+  if (type === 'heavy_armor') return <ShieldPlus className={className} />;
+  if (type === 'anchor') return <Magnet className={className} />;
   return <Shield className={className} />;
 }
 

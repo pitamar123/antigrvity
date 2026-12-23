@@ -8,10 +8,12 @@ import type {
   CraftKinematics,
   EliminationEvent,
   HudSnapshot,
+  MapId,
   MatchPhase,
   PlayerProfile,
   PowerUpOrb,
   PowerUpType,
+  QualityTier,
   ScoreRow,
 } from '../types/game';
 import type { GameNetEvent, PosePacket, SharedMatchState } from '../types/net';
@@ -20,10 +22,12 @@ import { HexArena } from './arena';
 import { SoundEngine } from './audio';
 import { BotBrain } from './bots';
 import {
+  ANCHOR_DURATION_MS,
   ARENA_RINGS,
   BOT_ROSTER,
   COUNTDOWN_SECONDS,
   CRAFT_HOVER_HEIGHT,
+  HEAVY_ARMOR_DURATION_MS,
   HIT_ATTRIBUTION_WINDOW_MS,
   MAX_ACTIVE_POWERUPS,
   POSE_BROADCAST_INTERVAL_MS,
@@ -41,10 +45,15 @@ import {
 } from './constants';
 import { HoverCraftRig } from './craft';
 import { InputController } from './input';
+import { DEFAULT_LOBBY_MAP_ID, getMapDefinition, pickRandomMapId } from './maps';
 import { ParticleSystem } from './particles';
 import {
+  applyAnchorPull,
   applySmashHit,
   createCraftKinematics,
+  isAnchorActive,
+  isHeavyArmorActive,
+  isRecoveryReady,
   isShieldActive,
   isSuperBoostActive,
   resolveCollisionOnVictim,
@@ -58,7 +67,7 @@ import {
 } from './powerups';
 import { SkyboxEnvironment } from './skybox';
 
-export type QualityTier = 'high' | 'medium' | 'low';
+export type { QualityTier };
 
 export interface EngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
@@ -68,10 +77,14 @@ export interface EngineCallbacks {
   onMuteChanged: (muted: boolean) => void;
 }
 
-
-
 const FIXED_DT = 1 / 60;
-const POWERUP_TYPES: PowerUpType[] = ['shockwave', 'super_boost', 'shield'];
+const POWERUP_TYPES: PowerUpType[] = [
+  'shockwave',
+  'super_boost',
+  'shield',
+  'heavy_armor',
+  'anchor',
+];
 
 export class SkycrashEngine {
   private container: HTMLElement;
@@ -99,11 +112,13 @@ export class SkycrashEngine {
   private pendingOrbClaims = new Map<string, number>();
   private clockOffsetMs = 0;
 
-  // Mode & Match State
+  // Mode, Map & Match State
   private mode: 'lobby' | 'solo' | 'multiplayer' = 'lobby';
   private phase: MatchPhase = 'lobby';
   private localPlayerId = 'local';
   private isHost = true;
+  private activeMapId: MapId = DEFAULT_LOBBY_MAP_ID;
+  private lastMatchMapId: MapId | null = null;
 
   // Lobby showcase craft
   private previewRig: HoverCraftRig;
@@ -134,9 +149,11 @@ export class SkycrashEngine {
   private livePlayerIds = new Set<string>();
   private localElimSent = false;
 
-  // Camera state
+  // Camera state (reusable scratch vectors for zero per-frame allocations)
   private camPos = new THREE.Vector3(0, 14, 24);
   private camLook = new THREE.Vector3(0, 0, 0);
+  private desiredCamPos = new THREE.Vector3();
+  private desiredCamLook = new THREE.Vector3();
   private shakeTrauma = 0;
   private currentFov = 60;
   private lowPower = false;
@@ -145,11 +162,14 @@ export class SkycrashEngine {
   private perfFrames = 0;
   private perfAccum = 0;
   private perfWarmup = 0;
+  private currentFps = 60;
+  private fpsFrames = 0;
+  private fpsLastSample = performance.now();
   private spectateTargetId: string | null = null; // null = wide arena overview
 
   private resizeObserver: ResizeObserver;
 
-  constructor(container: HTMLElement, callbacks: EngineCallbacks) {
+  constructor(container: HTMLElement, callbacks: EngineCallbacks, initialQuality?: QualityTier) {
     this.container = container;
     this.callbacks = callbacks;
 
@@ -157,7 +177,7 @@ export class SkycrashEngine {
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(60, w / h, 0.2, 400);
+    this.camera = new THREE.PerspectiveCamera(60, w / h, 0.2, 460);
     this.camera.position.copy(this.camPos);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -166,7 +186,7 @@ export class SkycrashEngine {
     });
     this.lowPower = window.matchMedia('(pointer: coarse)').matches;
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.lowPower ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = true;
     // Soft PCF is noticeably more expensive; use basic PCF on touch devices
     this.renderer.shadowMap.type = this.lowPower ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
@@ -174,15 +194,21 @@ export class SkycrashEngine {
     this.renderer.toneMappingExposure = 1.04;
     container.appendChild(this.renderer.domElement);
 
-    // Tasteful cinematic bloom (only true emissives like sun, flames, plasma & molten cracks glow)
+    // Half-resolution selective bloom (only true emissives glow)
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)), 0.32, 0.46, 0.86);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)),
+      0.32,
+      0.46,
+      0.86
+    );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
-    this.skybox = new SkyboxEnvironment(this.scene, this.lowPower, this.renderer);
-    this.arena = new HexArena(this.scene);
+    const lobbyMap = getMapDefinition(DEFAULT_LOBBY_MAP_ID);
+    this.skybox = new SkyboxEnvironment(this.scene, this.lowPower, this.renderer, lobbyMap);
+    this.arena = new HexArena(this.scene, lobbyMap);
     this.particles = new ParticleSystem(this.scene);
     this.audio = new SoundEngine();
 
@@ -193,13 +219,13 @@ export class SkycrashEngine {
       },
       onSpectateNext: () => {
         if (this.phase === 'playing') {
-          this.cycleSpectatorTarget();
+          this.cycleSpectatorTarget(1);
         }
       },
     });
 
     // Lobby preview craft hovering at center (scaled slightly for showcase detail)
-    this.previewRig = new HoverCraftRig('Pilot', '#14b8d4', false);
+    this.previewRig = new HoverCraftRig('Pilot', '#14b8d4', false, false, lobbyMap.craftStyle);
     this.previewRig.root.position.set(0, CRAFT_HOVER_HEIGHT + 0.45, 0);
     this.previewRig.root.scale.setScalar(1.32);
     this.scene.add(this.previewRig.root);
@@ -207,11 +233,14 @@ export class SkycrashEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    // Pick a starting quality tier (override with ?quality=low|medium|high). Auto-downgrades if FPS is low.
+    // Pick starting quality tier (URL override > persisted user choice > device default)
     const forced = new URLSearchParams(window.location.search).get('quality');
     let startTier: QualityTier = 'high';
     if (forced === 'low' || forced === 'medium' || forced === 'high') {
       startTier = forced;
+      this.adaptiveQuality = false;
+    } else if (initialQuality) {
+      startTier = initialQuality;
       this.adaptiveQuality = false;
     } else if (this.lowPower) {
       const cores = navigator.hardwareConcurrency || 8;
@@ -220,11 +249,19 @@ export class SkycrashEngine {
     this.applyQuality(startTier);
 
     this.lastFrameTime = performance.now();
+    this.fpsLastSample = this.lastFrameTime;
     this.loop();
   }
 
   public getQuality(): QualityTier {
     return this.quality;
+  }
+
+  public setQuality(tier: QualityTier, userChosen = true): void {
+    if (userChosen) {
+      this.adaptiveQuality = false;
+    }
+    this.applyQuality(tier);
   }
 
   public setClockOffset(offsetMs: number): void {
@@ -237,11 +274,24 @@ export class SkycrashEngine {
       : Date.now();
   }
 
-  /** Quality tiers: high = full effects, medium = cheaper pixels/shadows/no point lights, low = no bloom/shadows. */
+  /** Switches the entire 3D world, skybox, lighting, fog, and instanced tile theme cleanly. */
+  private applyMap(mapId: MapId): void {
+    const def = getMapDefinition(mapId);
+    if (this.activeMapId === def.id) return;
+    this.activeMapId = def.id;
+    this.skybox.setMap(def);
+    this.arena.applyMapTheme(def);
+    // Keep shadow tier in sync after skybox light update
+    this.skybox.setShadowQuality(
+      this.quality === 'high' ? 1024 : this.quality === 'medium' ? 512 : 0
+    );
+  }
+
+  /** Quality tiers: high = full effects (DPR capped 1.5), medium = cheaper pixels/shadows, low = direct render (no bloom/shadows). */
   private applyQuality(tier: QualityTier): void {
     this.quality = tier;
     const dpr = window.devicePixelRatio || 1;
-    const cap = tier === 'high' ? 1.4 : tier === 'medium' ? 1.0 : 1.0;
+    const cap = tier === 'high' ? 1.5 : tier === 'medium' ? 1.0 : this.lowPower ? 0.9 : 1.0;
     const ratio = Math.min(dpr, cap);
     this.renderer.setPixelRatio(ratio);
     this.composer.setPixelRatio(ratio);
@@ -319,18 +369,24 @@ export class SkycrashEngine {
     this.input.setEnabled(false);
     this.audio.setBoostActive(false);
     this.clearMatchActors();
+    this.applyMap(DEFAULT_LOBBY_MAP_ID);
     this.arena.reset();
     this.previewRig.root.visible = true;
     this.emitHudNow();
   }
 
-  public startSoloMatch(nickname: string, color: string, botCount = 5): void {
+  public startSoloMatch(nickname: string, color: string, botCount = 7): void {
     this.audio.unlock();
     this.mode = 'solo';
     this.isHost = true;
     this.localPlayerId = 'local';
     this.previewRig.root.visible = false;
     this.clearMatchActors();
+
+    // Pick a fresh random map (no back-to-back repeats; honors ?map=<id> for testing)
+    const nextMap = pickRandomMapId(this.lastMatchMapId);
+    this.lastMatchMapId = nextMap;
+    this.applyMap(nextMap);
     this.arena.reset();
 
     const players: PlayerProfile[] = [
@@ -359,7 +415,7 @@ export class SkycrashEngine {
     this.lastCountdownBeep = -1;
     this.currentShrinkRing = ARENA_RINGS;
     this.nextShrinkAtEpoch = this.matchStartEpoch + SHRINK_INITIAL_DELAY_MS;
-    this.nextPowerUpAtEpoch = this.matchStartEpoch + 2000;
+    this.nextPowerUpAtEpoch = this.matchStartEpoch + 2200;
     this.shrinkWarningText = null;
     this.killFeed = [];
     this.eliminatedOrder = [];
@@ -399,6 +455,9 @@ export class SkycrashEngine {
     if (matchState.roundId !== this.currentRoundId) {
       this.currentRoundId = matchState.roundId;
       this.clearMatchActors();
+      // Sync host-selected map BEFORE building actors so every craft transforms to the map's vehicle model!
+      this.applyMap(matchState.mapId ?? DEFAULT_LOBBY_MAP_ID);
+      this.lastMatchMapId = this.activeMapId;
       this.arena.reset();
       this.interpolator.clear();
       this.lastLocalRemoteHitAt.clear();
@@ -409,7 +468,7 @@ export class SkycrashEngine {
       this.lastCountdownBeep = -1;
       this.currentShrinkRing = matchState.shrinkRingIndex;
       this.nextShrinkAtEpoch = matchState.matchStartEpoch + SHRINK_INITIAL_DELAY_MS;
-      this.nextPowerUpAtEpoch = matchState.matchStartEpoch + 2000;
+      this.nextPowerUpAtEpoch = matchState.matchStartEpoch + 2200;
       this.shrinkWarningText = null;
       this.killFeed = [];
       this.eliminatedOrder = [...matchState.eliminatedIds];
@@ -549,24 +608,30 @@ export class SkycrashEngine {
     }
   }
 
-  public cycleSpectatorTarget(): void {
+  public cycleSpectatorTarget(dir: 1 | -1 | 0 = 1): void {
     const living = Array.from(this.crafts.values())
       .filter((c) => c.alive)
       .map((c) => c.id);
 
-    if (living.length === 0) {
+    if (living.length === 0 || dir === 0) {
       this.spectateTargetId = null;
+      this.emitHudNow();
       return;
     }
 
     if (this.spectateTargetId === null) {
-      this.spectateTargetId = living[0];
+      this.spectateTargetId = dir > 0 ? living[0] : living[living.length - 1];
     } else {
       const idx = living.indexOf(this.spectateTargetId);
-      if (idx === -1 || idx === living.length - 1) {
-        this.spectateTargetId = null; // back to wide overview
+      if (idx === -1) {
+        this.spectateTargetId = living[0];
       } else {
-        this.spectateTargetId = living[idx + 1];
+        const nextIdx = idx + dir;
+        if (nextIdx < 0 || nextIdx >= living.length) {
+          this.spectateTargetId = null; // back to wide arena overview
+        } else {
+          this.spectateTargetId = living[nextIdx];
+        }
       }
     }
     this.emitHudNow();
@@ -590,6 +655,7 @@ export class SkycrashEngine {
     }
 
     const spawns = this.arena.getSpawnPoints(orderedIds.length);
+    const mapDef = getMapDefinition(this.activeMapId);
 
     orderedIds.forEach((id, idx) => {
       const profile = profileMap.get(id)!;
@@ -599,7 +665,13 @@ export class SkycrashEngine {
       const craft = createCraftKinematics(id, sp.x, sp.z, sp.yaw);
       this.crafts.set(id, craft);
 
-      const rig = new HoverCraftRig(profile.nickname, profile.color, Boolean(profile.isHost), true);
+      const rig = new HoverCraftRig(
+        profile.nickname,
+        profile.color,
+        Boolean(profile.isHost),
+        true,
+        mapDef.craftStyle
+      );
       rig.setNametagVisible(id !== this.localPlayerId);
       rig.updateVisuals({
         x: craft.x,
@@ -611,11 +683,13 @@ export class SkycrashEngine {
         boosting: false,
         superBoost: false,
         shield: false,
+        heavyArmor: false,
+        anchor: false,
         alive: true,
         elapsed: 0,
       });
       this.scene.add(rig.root);
-      rig.setUnderGlowEnabled(this.quality === 'high');
+      rig.setUnderGlowEnabled(this.quality !== 'low');
       this.rigs.set(id, rig);
 
       if (profile.isBot) {
@@ -640,10 +714,11 @@ export class SkycrashEngine {
     this.activeOrbs = orbs;
     const validIds = new Set(orbs.map((o) => o.id));
 
-    // Remove collected/stale orbs
+    // Remove & dispose collected/stale orbs
     for (const [id, vis] of this.orbVisuals.entries()) {
       if (!validIds.has(id)) {
         this.scene.remove(vis.group);
+        vis.dispose();
         this.orbVisuals.delete(id);
       }
     }
@@ -677,6 +752,15 @@ export class SkycrashEngine {
     this.lastFrameTime = nowPerf;
     this.monitorPerformance(frameMs);
     this.elapsedSec += rawDt;
+
+    // Sample live FPS every ~400ms
+    this.fpsFrames++;
+    const fpsElapsed = nowPerf - this.fpsLastSample;
+    if (fpsElapsed >= 400) {
+      this.currentFps = Math.min(240, Math.max(1, Math.round((this.fpsFrames * 1000) / fpsElapsed)));
+      this.fpsFrames = 0;
+      this.fpsLastSample = nowPerf;
+    }
 
     this.accumulator += rawDt;
     const syncedEpoch = this.epochNow();
@@ -737,6 +821,12 @@ export class SkycrashEngine {
       }
 
       const res = stepCraftKinematics(localCraft, localInput, this.arena, dt, nowPerf, allowControls);
+      if (res.recoveryTriggered) {
+        this.audio.playPowerUpPickup();
+        this.particles.emitPickupBurst(localCraft.x, localCraft.y + 0.1, localCraft.z, '#38e8ff');
+        this.particles.spawnShockwaveRing(localCraft.x, localCraft.y, localCraft.z, '#38e8ff', 3.6);
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.25);
+      }
       this.audio.setBoostActive(
         allowControls && localCraft.alive && localCraft.boosting,
         isSuperBoostActive(localCraft, nowPerf)
@@ -758,13 +848,27 @@ export class SkycrashEngine {
           this.activatePowerUp(bot, nowPerf);
         }
         const res = stepCraftKinematics(bot, botInput, this.arena, dt, nowPerf, allowControls);
+        if (res.recoveryTriggered) {
+          this.particles.emitPickupBurst(bot.x, bot.y + 0.1, bot.z, '#38e8ff');
+        }
         if (res.eliminatedNow) {
           this.soloRegisterElimination(bot, nowPerf);
         }
       }
 
-      // Pairwise collisions among all crafts in solo
+      // Magnet Anchor pull & pairwise collisions among all crafts in solo
       if (allowControls) {
+        for (let i = 0; i < allCrafts.length; i++) {
+          const a = allCrafts[i];
+          if (a.alive && isAnchorActive(a, nowPerf)) {
+            for (let j = 0; j < allCrafts.length; j++) {
+              if (i !== j) {
+                applyAnchorPull(allCrafts[j], a, dt, nowPerf);
+              }
+            }
+          }
+        }
+
         for (let i = 0; i < allCrafts.length; i++) {
           for (let j = i + 1; j < allCrafts.length; j++) {
             const a = allCrafts[i];
@@ -817,15 +921,22 @@ export class SkycrashEngine {
           craft.boosting = sampled.boost;
           craft.superBoostUntil = sampled.superBoost ? nowPerf + 200 : 0;
           craft.shieldUntil = sampled.shield ? nowPerf + 200 : 0;
+          craft.heavyArmorUntil = sampled.heavyArmor ? nowPerf + 200 : 0;
+          craft.anchorUntil = sampled.anchor ? nowPerf + 200 : 0;
           craft.alive = sampled.alive && !this.eliminatedOrder.includes(id);
           craft.damage = sampled.damage ?? craft.damage;
         }
       }
 
-      // Victim-centric multiplayer collisions: each client resolves hits onto its own craft cleanly
+      // Victim-centric multiplayer collisions & Magnet Anchor pull onto local craft
       if (allowControls && localCraft && localCraft.alive) {
         for (const [otherId, other] of this.crafts.entries()) {
           if (otherId === this.localPlayerId || !other.alive) continue;
+
+          if (isAnchorActive(other, nowPerf)) {
+            applyAnchorPull(localCraft, other, dt, nowPerf);
+          }
+
           const lastHit = this.lastLocalRemoteHitAt.get(otherId) ?? 0;
           if (nowPerf - lastHit <= 120) continue;
 
@@ -872,6 +983,8 @@ export class SkycrashEngine {
           boost: localCraft.boosting,
           superBoost: isSuperBoostActive(localCraft, nowPerf),
           shield: isShieldActive(localCraft, nowPerf),
+          heavyArmor: isHeavyArmorActive(localCraft, nowPerf),
+          anchor: isAnchorActive(localCraft, nowPerf),
           alive: localCraft.alive,
           damage: Math.round(localCraft.damage),
         });
@@ -935,7 +1048,6 @@ export class SkycrashEngine {
       craft.stamina = 100;
       craft.superBoostUntil = nowPerf + SUPER_BOOST_DURATION_MS;
       craft.knockbackUntil = 0; // Break out of knockback hitstun immediately
-      // Instant forward launch surge so Overdrive feels explosive on activation
       const fx = -Math.sin(craft.yaw);
       const fz = -Math.cos(craft.yaw);
       craft.vx += fx * 12;
@@ -948,7 +1060,6 @@ export class SkycrashEngine {
       }
     } else if (type === 'shield') {
       craft.shieldUntil = nowPerf + SHIELD_DURATION_MS;
-      // Clutch stabilization: cancels knockback slide so Shield can save you at the edge
       craft.knockbackUntil = 0;
       craft.vx *= 0.35;
       craft.vz *= 0.35;
@@ -956,6 +1067,26 @@ export class SkycrashEngine {
       if (craft.id === this.localPlayerId) {
         this.audio.playShieldActivate();
         this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.25);
+      }
+    } else if (type === 'heavy_armor') {
+      craft.heavyArmorUntil = nowPerf + HEAVY_ARMOR_DURATION_MS;
+      craft.knockbackUntil = 0;
+      this.particles.emitPickupBurst(craft.x, craft.y + 0.3, craft.z, '#cbd5e1');
+      this.particles.spawnShockwaveRing(craft.x, craft.y, craft.z, '#e2e8f0', 4.4);
+      if (craft.id === this.localPlayerId) {
+        this.audio.playShieldActivate();
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+      }
+    } else if (type === 'anchor') {
+      craft.anchorUntil = nowPerf + ANCHOR_DURATION_MS;
+      craft.knockbackUntil = 0;
+      craft.vx *= 0.22;
+      craft.vz *= 0.22;
+      this.particles.emitPickupBurst(craft.x, craft.y + 0.3, craft.z, '#c06cff');
+      this.particles.spawnShockwaveRing(craft.x, craft.y, craft.z, '#c06cff', 9.5);
+      if (craft.id === this.localPlayerId) {
+        this.audio.playShieldActivate();
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.34);
       }
     } else if (type === 'shockwave') {
       craft.knockbackUntil = 0;
@@ -967,7 +1098,6 @@ export class SkycrashEngine {
         this.audio.playShockwave();
         this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.72);
         if (this.mode === 'multiplayer') {
-          // Broadcast to all peers; every peer within radius applies the Smash-scaled blast locally
           this.callbacks.onSendEvent({
             kind: 'shockwave_fx',
             fromId: craft.id,
@@ -1201,11 +1331,11 @@ export class SkycrashEngine {
       });
       this.arena.applyDropSchedule(schedule);
       this.shrinkWarningText =
-        ringToDrop === 1 ? 'FINAL RING COLLAPSING!' : `RING ${ringToDrop} COLLAPSING!`;
+        ringToDrop === 1 ? 'FINAL RING — SUDDEN DEATH!' : `RING ${ringToDrop} COLLAPSING!`;
     }
 
     // Clear shrink text after warning passes
-    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - SHRINK_INTERVAL_MS + 4200) {
+    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - SHRINK_INTERVAL_MS + 4400) {
       this.shrinkWarningText = null;
     }
 
@@ -1270,11 +1400,11 @@ export class SkycrashEngine {
         shrinkRingIndex: this.currentShrinkRing,
       };
       this.shrinkWarningText =
-        ringToDrop === 1 ? 'FINAL RING COLLAPSING!' : `RING ${ringToDrop} COLLAPSING!`;
+        ringToDrop === 1 ? 'FINAL RING — SUDDEN DEATH!' : `RING ${ringToDrop} COLLAPSING!`;
       dirty = true;
     }
 
-    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - SHRINK_INTERVAL_MS + 4200) {
+    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - SHRINK_INTERVAL_MS + 4400) {
       this.shrinkWarningText = null;
     }
 
@@ -1306,9 +1436,15 @@ export class SkycrashEngine {
     }
   }
 
+  private getShrinkPhaseLabel(): string {
+    if (this.currentShrinkRing >= ARENA_RINGS) return 'Opening Skirmish';
+    if (this.currentShrinkRing >= 5) return 'Outer Rings Falling';
+    if (this.currentShrinkRing >= 2) return 'Arena Shrinking';
+    return 'Sudden Death!';
+  }
+
   private createRandomPowerUpOrb(nowEpoch: number): PowerUpOrb | null {
     const intact = this.arena.getIntactTiles().filter((t) => {
-      // Avoid tiles that already have an orb
       return !this.activeOrbs.some((o) => o.tileKey === t.key);
     });
     if (intact.length === 0) return null;
@@ -1352,15 +1488,17 @@ export class SkycrashEngine {
         boosting: true,
         superBoost: false,
         shield: false,
+        heavyArmor: false,
+        anchor: false,
         alive: true,
         elapsed: this.elapsedSec,
       });
 
       const angle = 0.64 + this.elapsedSec * 0.08;
-      const targetPos = new THREE.Vector3(Math.cos(angle) * 21.5, 10.6, Math.sin(angle) * 21.5);
-      const targetLook = new THREE.Vector3(0, 1.8, 0);
-      this.camPos.lerp(targetPos, Math.min(1, 3 * dt));
-      this.camLook.lerp(targetLook, Math.min(1, 3 * dt));
+      this.desiredCamPos.set(Math.cos(angle) * 23.5, 11.4, Math.sin(angle) * 23.5);
+      this.desiredCamLook.set(0, 1.8, 0);
+      this.camPos.lerp(this.desiredCamPos, Math.min(1, 3 * dt));
+      this.camLook.lerp(this.desiredCamLook, Math.min(1, 3 * dt));
       this.currentFov += (this.getBaseFov() + 4 - this.currentFov) * Math.min(1, 4 * dt);
       if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
         this.camera.fov = this.currentFov;
@@ -1378,6 +1516,8 @@ export class SkycrashEngine {
 
       const superBoost = isSuperBoostActive(craft, nowPerf);
       const shield = isShieldActive(craft, nowPerf);
+      const heavyArmor = isHeavyArmorActive(craft, nowPerf);
+      const anchor = isAnchorActive(craft, nowPerf);
       rig.setDamage(craft.damage);
       rig.updateVisuals({
         x: craft.x,
@@ -1389,6 +1529,8 @@ export class SkycrashEngine {
         boosting: craft.boosting,
         superBoost,
         shield,
+        heavyArmor,
+        anchor,
         alive: craft.alive,
         elapsed: this.elapsedSec,
       });
@@ -1411,8 +1553,8 @@ export class SkycrashEngine {
 
   private updateMatchCamera(dt: number, nowPerf: number): void {
     const local = this.crafts.get(this.localPlayerId);
-    const desiredPos = new THREE.Vector3();
-    const desiredLook = new THREE.Vector3();
+    const desiredPos = this.desiredCamPos;
+    const desiredLook = this.desiredCamLook;
     const baseFov = this.getBaseFov();
     let targetFov = baseFov;
 
@@ -1451,12 +1593,12 @@ export class SkycrashEngine {
       if (target && target.alive) {
         const bx = Math.sin(target.yaw);
         const bz = Math.cos(target.yaw);
-        desiredPos.set(target.x + bx * 12, target.y + 8.5, target.z + bz * 12);
-        desiredLook.set(target.x, target.y + 0.5, target.z);
+        desiredPos.set(target.x + bx * 12.5, Math.max(2, target.y) + 8.0, target.z + bz * 12.5);
+        desiredLook.set(target.x, Math.max(-1, target.y) + 1.0, target.z);
       } else {
         this.spectateTargetId = null;
-        const orbitAngle = this.elapsedSec * 0.22;
-        desiredPos.set(Math.cos(orbitAngle) * 28, 22, Math.sin(orbitAngle) * 28);
+        const orbitAngle = this.elapsedSec * 0.2;
+        desiredPos.set(Math.cos(orbitAngle) * 38, 28, Math.sin(orbitAngle) * 38);
         desiredLook.set(0, -0.5, 0);
       }
       targetFov = baseFov - 2;
@@ -1500,25 +1642,42 @@ export class SkycrashEngine {
 
     const winnerProfile = this.winnerId ? this.profiles.get(this.winnerId) : null;
     const specProfile = this.spectateTargetId ? this.profiles.get(this.spectateTargetId) : null;
+    const specCraft = this.spectateTargetId ? this.crafts.get(this.spectateTargetId) : null;
+    const mapDef = getMapDefinition(this.activeMapId);
 
     const snapshot: HudSnapshot = {
       phase: this.phase,
       countdownValue,
+      mapId: mapDef.id,
+      mapName: mapDef.name,
+      mapSubtitle: mapDef.subtitle,
+      mapBadgeColor: mapDef.badgeColor,
+      vehicleLabel: mapDef.vehicleLabel,
       stamina: local ? local.stamina : 0,
       damage: local ? Math.round(local.damage) : 0,
       boosting: local ? local.boosting : false,
       heldPowerUp: local ? local.heldPowerUp : null,
       superBoostRemaining: local ? Math.max(0, (local.superBoostUntil - nowPerf) / 1000) : 0,
       shieldRemaining: local ? Math.max(0, (local.shieldUntil - nowPerf) / 1000) : 0,
+      heavyArmorRemaining: local ? Math.max(0, (local.heavyArmorUntil - nowPerf) / 1000) : 0,
+      anchorRemaining: local ? Math.max(0, (local.anchorUntil - nowPerf) / 1000) : 0,
+      recoveryReady: local ? isRecoveryReady(local, nowPerf) : false,
+      recoveryCooldownRemaining: local
+        ? Math.max(0, (local.recoveryCooldownUntil - nowPerf) / 1000)
+        : 0,
       aliveCount,
       totalCount: allCrafts.length,
       localAlive: local ? local.alive : false,
       spectatingName: specProfile ? specProfile.nickname : null,
+      spectatingColor: specProfile ? specProfile.color : null,
+      spectatingDamage: specCraft ? Math.round(specCraft.damage) : 0,
       shrinkWarningText: this.shrinkWarningText,
+      shrinkPhaseLabel: this.getShrinkPhaseLabel(),
       currentRingRadius: this.currentShrinkRing,
       killFeed: this.killFeed,
       elapsedSeconds:
         this.phase === 'playing' ? Math.max(0, Math.floor((nowEpoch - this.matchStartEpoch) / 1000)) : 0,
+      fps: this.currentFps,
       winnerId: this.winnerId,
       winnerName: winnerProfile?.nickname ?? null,
       winnerColor: winnerProfile?.color ?? null,
@@ -1537,6 +1696,9 @@ export class SkycrashEngine {
     this.audio.dispose();
     this.clearMatchActors();
     this.previewRig.dispose();
+    this.arena.dispose();
+    this.skybox.dispose();
+    this.particles.dispose();
     this.composer.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {

@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { NEON_COLORS } from './game/constants';
+import { ARENA_RINGS, NEON_COLORS } from './game/constants';
 import { SkycrashEngine } from './game/engine';
+import { DEFAULT_LOBBY_MAP_ID, getMapDefinition } from './game/maps';
 import { generateRoomCode, getRoomCodeFromUrl, RoomClient } from './net/room';
-import type { HudSnapshot } from './types/game';
+import type { HudSnapshot, QualityTier } from './types/game';
 import type { RoomStatusSnapshot } from './types/net';
 import { CountdownOverlay } from './ui/CountdownOverlay';
 import { HudOverlay } from './ui/HudOverlay';
@@ -12,24 +13,41 @@ import { TouchControls } from './ui/TouchControls';
 
 const NICKNAME_STORAGE_KEY = 'skycrash_nickname_v1';
 const COLOR_STORAGE_KEY = 'skycrash_color_v1';
+const QUALITY_STORAGE_KEY = 'skycrash_quality_v1';
+const SHOW_FPS_STORAGE_KEY = 'skycrash_show_fps_v1';
+
+const DEFAULT_MAP = getMapDefinition(DEFAULT_LOBBY_MAP_ID);
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'lobby',
   countdownValue: 0,
+  mapId: DEFAULT_MAP.id,
+  mapName: DEFAULT_MAP.name,
+  mapSubtitle: DEFAULT_MAP.subtitle,
+  mapBadgeColor: DEFAULT_MAP.badgeColor,
+  vehicleLabel: DEFAULT_MAP.vehicleLabel,
   stamina: 100,
   damage: 0,
   boosting: false,
   heldPowerUp: null,
   superBoostRemaining: 0,
   shieldRemaining: 0,
+  heavyArmorRemaining: 0,
+  anchorRemaining: 0,
+  recoveryReady: true,
+  recoveryCooldownRemaining: 0,
   aliveCount: 0,
   totalCount: 0,
   localAlive: true,
   spectatingName: null,
+  spectatingColor: null,
+  spectatingDamage: 0,
   shrinkWarningText: null,
-  currentRingRadius: 5,
+  shrinkPhaseLabel: 'Opening Skirmish',
+  currentRingRadius: ARENA_RINGS,
   killFeed: [],
   elapsedSeconds: 0,
+  fps: 60,
   winnerId: null,
   winnerName: null,
   winnerColor: null,
@@ -67,6 +85,20 @@ function loadInitialColor(): string {
   return NEON_COLORS[Math.floor(Math.random() * NEON_COLORS.length)].hex;
 }
 
+function loadSavedQuality(): QualityTier | undefined {
+  const saved = localStorage.getItem(QUALITY_STORAGE_KEY);
+  if (saved === 'low' || saved === 'medium' || saved === 'high') return saved;
+  return undefined;
+}
+
+function loadInitialShowFps(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('fps') === '1') return true;
+  return localStorage.getItem(SHOW_FPS_STORAGE_KEY) === '1';
+}
+
+const QUALITY_ORDER: QualityTier[] = ['low', 'medium', 'high'];
+
 export const App: React.FC = () => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<SkycrashEngine | null>(null);
@@ -80,6 +112,8 @@ export const App: React.FC = () => {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [isSolo, setIsSolo] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [quality, setQuality] = useState<QualityTier>(() => loadSavedQuality() ?? 'high');
+  const [showFps, setShowFps] = useState<boolean>(loadInitialShowFps);
   const [isTouch, setIsTouch] = useState<boolean>(
     () =>
       typeof window !== 'undefined' &&
@@ -129,15 +163,20 @@ export const App: React.FC = () => {
     });
     roomRef.current = roomClient;
 
-    const engine = new SkycrashEngine(container, {
-      onHudUpdate: (snapshot) => setHud(snapshot),
-      onSendPose: (pose) => roomClient.sendPose(pose),
-      onSendEvent: (evt) => roomClient.sendEvent(evt),
-      onHostUpdateMatch: (next) => roomClient.publishMatchState(next),
-      onMuteChanged: (isMuted) => setMuted(isMuted),
-    });
+    const engine = new SkycrashEngine(
+      container,
+      {
+        onHudUpdate: (snapshot) => setHud(snapshot),
+        onSendPose: (pose) => roomClient.sendPose(pose),
+        onSendEvent: (evt) => roomClient.sendEvent(evt),
+        onHostUpdateMatch: (next) => roomClient.publishMatchState(next),
+        onMuteChanged: (isMuted) => setMuted(isMuted),
+      },
+      loadSavedQuality()
+    );
     engineRef.current = engine;
     setMuted(engine.audio.isMuted());
+    setQuality(engine.getQuality());
 
     return () => {
       void roomClient.leave(false);
@@ -156,6 +195,29 @@ export const App: React.FC = () => {
       roomRef.current?.updateLocalProfile(nickname, color);
     }
   }, [nickname, color, roomStatus.status]);
+
+  const handleQualityChange = useCallback((tier: QualityTier) => {
+    setQuality(tier);
+    localStorage.setItem(QUALITY_STORAGE_KEY, tier);
+    engineRef.current?.setQuality(tier, true);
+  }, []);
+
+  const handleCycleQuality = useCallback(() => {
+    setQuality((prev) => {
+      const next = QUALITY_ORDER[(QUALITY_ORDER.indexOf(prev) + 1) % QUALITY_ORDER.length];
+      localStorage.setItem(QUALITY_STORAGE_KEY, next);
+      engineRef.current?.setQuality(next, true);
+      return next;
+    });
+  }, []);
+
+  const handleToggleFps = useCallback(() => {
+    setShowFps((prev) => {
+      const next = !prev;
+      localStorage.setItem(SHOW_FPS_STORAGE_KEY, next ? '1' : '0');
+      return next;
+    });
+  }, []);
 
   const handleCreateRoom = useCallback(() => {
     engineRef.current?.audio.unlock();
@@ -196,12 +258,12 @@ export const App: React.FC = () => {
       void roomRef.current?.leave(true);
     }
     setIsSolo(true);
-    engineRef.current?.startSoloMatch(nickname, color, 5);
+    engineRef.current?.startSoloMatch(nickname, color, 7);
   }, [nickname, color, roomStatus.status]);
 
   const handlePlayAgain = useCallback(() => {
     if (isSolo) {
-      engineRef.current?.startSoloMatch(nickname, color, 5);
+      engineRef.current?.startSoloMatch(nickname, color, 7);
     } else if (roomStatus.isHost) {
       roomRef.current?.startMatch();
     }
@@ -228,8 +290,16 @@ export const App: React.FC = () => {
     setMuted(nextMuted);
   }, []);
 
-  const handleCycleSpectator = useCallback(() => {
-    engineRef.current?.cycleSpectatorTarget();
+  const handleSpectatorPrev = useCallback(() => {
+    engineRef.current?.cycleSpectatorTarget(-1);
+  }, []);
+
+  const handleSpectatorNext = useCallback(() => {
+    engineRef.current?.cycleSpectatorTarget(1);
+  }, []);
+
+  const handleSpectatorOverview = useCallback(() => {
+    engineRef.current?.cycleSpectatorTarget(0);
   }, []);
 
   const handleTouchStick = useCallback((x: number, y: number) => {
@@ -266,6 +336,9 @@ export const App: React.FC = () => {
           roomStatus={roomStatus}
           muted={muted}
           touch={isTouch}
+          quality={quality}
+          showFps={showFps}
+          fps={hud.fps}
           onNicknameChange={setNickname}
           onColorChange={setColor}
           onJoinCodeInputChange={setJoinCodeInput}
@@ -276,11 +349,21 @@ export const App: React.FC = () => {
           onStartMultiplayerMatch={handleStartMultiplayerMatch}
           onStartSoloMode={handleStartSoloMode}
           onToggleMute={handleToggleMute}
+          onQualityChange={handleQualityChange}
+          onToggleFps={handleToggleFps}
         />
       )}
 
-      {/* Countdown Overlay */}
-      {hud.phase === 'countdown' && <CountdownOverlay value={hud.countdownValue} />}
+      {/* Countdown Overlay with Map Banner */}
+      {hud.phase === 'countdown' && (
+        <CountdownOverlay
+          value={hud.countdownValue}
+          mapName={hud.mapName}
+          mapSubtitle={hud.mapSubtitle}
+          mapBadgeColor={hud.mapBadgeColor}
+          vehicleLabel={hud.vehicleLabel}
+        />
+      )}
 
       {/* In-Match HUD */}
       {(hud.phase === 'countdown' || hud.phase === 'playing') && (
@@ -289,8 +372,14 @@ export const App: React.FC = () => {
           modeLabel={modeLabel}
           muted={muted}
           touch={isTouch}
+          quality={quality}
+          showFps={showFps}
           onToggleMute={handleToggleMute}
-          onCycleSpectator={handleCycleSpectator}
+          onCycleQuality={handleCycleQuality}
+          onToggleFps={handleToggleFps}
+          onSpectatorPrev={handleSpectatorPrev}
+          onSpectatorNext={handleSpectatorNext}
+          onSpectatorOverview={handleSpectatorOverview}
           onExitMatch={handleBackToLobby}
         />
       )}

@@ -4,6 +4,8 @@ import type { InputState } from './input';
 import {
   ACCEL_FORWARD,
   ACCEL_REVERSE,
+  ANCHOR_PULL_ACCEL,
+  ANCHOR_PULL_RADIUS,
   BOOST_ACCEL_BONUS,
   CRAFT_HOVER_HEIGHT,
   CRAFT_RADIUS,
@@ -16,6 +18,10 @@ import {
   MAX_SPEED_BOOST,
   MAX_SPEED_NORMAL,
   MAX_SPEED_SUPER_BOOST,
+  RECOVERY_DASH_COOLDOWN_MS,
+  RECOVERY_DASH_IMPULSE,
+  RECOVERY_DASH_LIFT_VY,
+  RECOVERY_DASH_STAMINA_COST,
   STAMINA_DRAIN_PER_SEC,
   STAMINA_MIN_TO_BOOST,
   STAMINA_REGEN_PER_SEC,
@@ -25,6 +31,7 @@ import {
 export interface StepCraftResult {
   eliminatedNow: boolean;
   isGrounded: boolean;
+  recoveryTriggered: boolean;
 }
 
 export function createCraftKinematics(
@@ -50,6 +57,9 @@ export function createCraftKinematics(
     boosting: false,
     superBoostUntil: 0,
     shieldUntil: 0,
+    heavyArmorUntil: 0,
+    anchorUntil: 0,
+    recoveryCooldownUntil: 0,
     heldPowerUp: null,
     alive: true,
     lastHitBy: null,
@@ -65,15 +75,27 @@ export function isShieldActive(craft: CraftKinematics, nowMs: number): boolean {
   return craft.shieldUntil > nowMs;
 }
 
+export function isHeavyArmorActive(craft: CraftKinematics, nowMs: number): boolean {
+  return craft.heavyArmorUntil > nowMs;
+}
+
+export function isAnchorActive(craft: CraftKinematics, nowMs: number): boolean {
+  return craft.anchorUntil > nowMs;
+}
+
+export function isRecoveryReady(craft: CraftKinematics, nowMs: number): boolean {
+  return craft.recoveryCooldownUntil <= nowMs && craft.stamina >= RECOVERY_DASH_STAMINA_COST;
+}
+
 /**
- * Smash-Bros-style knockback scaling curve:
- * - 0%   -> 0.52x (gentle early bumps, forgiving at fresh health)
- * - 50%  -> 1.12x (solid mid-fight hits)
- * - 100% -> 1.72x (high launch risk near edges)
- * - 150% -> 2.32x (explosive launches across the arena)
+ * Smash-Bros-style knockback scaling curve (tuned for longer, strategic rounds):
+ * - 0%   -> 0.42x (forgiving early skirmishes — no instant one-shots!)
+ * - 50%  -> 1.05x (solid mid-fight hits)
+ * - 100% -> 1.67x (high launch danger near the outer rim)
+ * - 150% -> 2.30x (explosive cross-arena launches)
  */
 export function getDamageKnockbackMultiplier(damage: number): number {
-  return 0.52 + (Math.max(0, damage) / 100) * 1.2;
+  return 0.42 + (Math.max(0, damage) / 100) * 1.25;
 }
 
 export interface AppliedHitResult {
@@ -84,7 +106,8 @@ export interface AppliedHitResult {
 
 /**
  * Applies a Smash-style damage & knockback hit to a craft.
- * Respects Aegis Shield (100% block) and Overdrive heavy armor (50% reduction).
+ * Respects Aegis Shield (100% block), Magnet Anchor (80% KB resist),
+ * Titan Armor (70% KB & dmg resist), and Turbo Overdrive (50% KB & dmg resist).
  */
 export function applySmashHit(
   victim: CraftKinematics,
@@ -100,14 +123,27 @@ export function applySmashHit(
     return { blocked: true, damageAdded: 0, appliedForce: 0 };
   }
 
-  const armored = isSuperBoostActive(victim, nowMs);
-  const armorScale = armored ? 0.5 : 1.0;
+  let kbScale = 1.0;
+  let dmgScale = 1.0;
 
-  const damageAdded = Math.max(0, Math.round(rawDamage * armorScale));
+  if (isAnchorActive(victim, nowMs)) {
+    kbScale = Math.min(kbScale, 0.2);
+    dmgScale = Math.min(dmgScale, 0.75);
+  }
+  if (isHeavyArmorActive(victim, nowMs)) {
+    kbScale = Math.min(kbScale, 0.3);
+    dmgScale = Math.min(dmgScale, 0.3);
+  }
+  if (isSuperBoostActive(victim, nowMs)) {
+    kbScale = Math.min(kbScale, 0.5);
+    dmgScale = Math.min(dmgScale, 0.5);
+  }
+
+  const damageAdded = Math.max(0, Math.round(rawDamage * dmgScale));
   victim.damage = Math.min(MAX_DAMAGE_PERCENT, victim.damage + damageAdded);
 
   // Like Smash Bros, knockback scales off post-hit damage %
-  const scaledForce = baseForce * getDamageKnockbackMultiplier(victim.damage) * armorScale;
+  const scaledForce = baseForce * getDamageKnockbackMultiplier(victim.damage) * kbScale;
   const len = Math.hypot(dirX, dirZ) || 1;
   const nx = dirX / len;
   const nz = dirZ / len;
@@ -117,13 +153,13 @@ export function applySmashHit(
 
   // Big hits visibly pop the craft into the air
   const autoLift = scaledForce >= 26 ? Math.min(8.5, (scaledForce - 22) * 0.22) : 0;
-  const lift = Math.max(autoLift, bonusLiftVy * armorScale);
+  const lift = Math.max(autoLift, bonusLiftVy * kbScale);
   if (lift > 0.2) {
     victim.vy = Math.max(victim.vy, lift);
   }
 
   // Hitstun window keeps knockback velocity from being instantly eaten by lateral grip
-  const stunMs = Math.min(820, Math.max(180, scaledForce * 15.5));
+  const stunMs = Math.min(780, Math.max(160, scaledForce * 14.5));
   victim.knockbackUntil = Math.max(victim.knockbackUntil, nowMs + stunMs);
 
   if (attackerId && attackerId !== victim.id) {
@@ -136,6 +172,42 @@ export function applySmashHit(
     damageAdded,
     appliedForce: scaledForce,
   };
+}
+
+/**
+ * Applies magnetic gravity vortex pull from an anchored craft onto a nearby rival.
+ */
+export function applyAnchorPull(
+  target: CraftKinematics,
+  anchorOwner: CraftKinematics,
+  dt: number,
+  nowMs: number
+): void {
+  if (
+    !target.alive ||
+    !anchorOwner.alive ||
+    target.id === anchorOwner.id ||
+    !isAnchorActive(anchorOwner, nowMs) ||
+    isShieldActive(target, nowMs)
+  ) {
+    return;
+  }
+  const dx = anchorOwner.x - target.x;
+  const dz = anchorOwner.z - target.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 2.6 || dist > ANCHOR_PULL_RADIUS) return;
+
+  const falloff = 1 - dist / ANCHOR_PULL_RADIUS;
+  const resist = isAnchorActive(target, nowMs)
+    ? 0.25
+    : isHeavyArmorActive(target, nowMs)
+      ? 0.55
+      : 1.0;
+  const pull = ANCHOR_PULL_ACCEL * (0.45 + falloff * 0.85) * resist * dt;
+  target.vx += (dx / dist) * pull;
+  target.vz += (dz / dist) * pull;
+  target.lastHitBy = anchorOwner.id;
+  target.lastHitAt = nowMs;
 }
 
 export function stepCraftKinematics(
@@ -155,11 +227,11 @@ export function stepCraftKinematics(
       craft.z += craft.vz * dt;
       craft.pitch = Math.max(-1.2, craft.pitch - 2.4 * dt);
     }
-    return { eliminatedNow: false, isGrounded: false };
+    return { eliminatedNow: false, isGrounded: false, recoveryTriggered: false };
   }
 
   const superBoost = isSuperBoostActive(craft, nowMs);
-  const inKnockback = nowMs < craft.knockbackUntil;
+  let inKnockback = nowMs < craft.knockbackUntil;
 
   if (superBoost) {
     craft.stamina = 100;
@@ -177,7 +249,7 @@ export function stepCraftKinematics(
     turnInput = Math.max(-1, Math.min(1, turnInput));
   }
 
-  const turnScale = !isGrounded ? 0.35 : inKnockback ? 0.55 : 1.0;
+  const turnScale = !isGrounded ? 0.65 : inKnockback ? 0.6 : 1.0;
   craft.yaw += turnInput * TURN_SPEED * turnScale * dt;
 
   // Forward (-sin(yaw), -cos(yaw)) and Right (cos(yaw), -sin(yaw))
@@ -185,6 +257,27 @@ export function stepCraftKinematics(
   const fz = -Math.cos(craft.yaw);
   const rx = Math.cos(craft.yaw);
   const rz = -Math.sin(craft.yaw);
+
+  // Edge-Recovery Dash: press Boost while airborne near edge or in knockback hitstun to snap back!
+  let recoveryTriggered = false;
+  if (
+    allowControls &&
+    input.boost &&
+    ((!isGrounded && craft.y > -4.6) || inKnockback) &&
+    craft.stamina >= RECOVERY_DASH_STAMINA_COST &&
+    nowMs >= craft.recoveryCooldownUntil
+  ) {
+    craft.knockbackUntil = 0;
+    inKnockback = false;
+    craft.vx = craft.vx * 0.38 + fx * RECOVERY_DASH_IMPULSE;
+    craft.vz = craft.vz * 0.38 + fz * RECOVERY_DASH_IMPULSE;
+    if (!isGrounded) {
+      craft.vy = Math.max(craft.vy, RECOVERY_DASH_LIFT_VY);
+    }
+    craft.stamina = Math.max(0, craft.stamina - RECOVERY_DASH_STAMINA_COST);
+    craft.recoveryCooldownUntil = nowMs + RECOVERY_DASH_COOLDOWN_MS;
+    recoveryTriggered = true;
+  }
 
   // Boost logic
   const wantsBoost = allowControls && (input.boost || (superBoost && !input.backward));
@@ -299,10 +392,10 @@ export function stepCraftKinematics(
   if (craft.y < FALL_ELIMINATION_Y) {
     craft.alive = false;
     craft.boosting = false;
-    return { eliminatedNow: true, isGrounded: false };
+    return { eliminatedNow: true, isGrounded: false, recoveryTriggered };
   }
 
-  return { eliminatedNow: false, isGrounded };
+  return { eliminatedNow: false, isGrounded, recoveryTriggered };
 }
 
 export interface VictimCollisionOutcome {
@@ -350,12 +443,17 @@ function computeImpactSpec(
   }
 
   const attackerSuper = isSuperBoostActive(attacker, nowMs);
-  const attackMult = attackerSuper ? 2.15 : attacker.boosting ? 1.55 : 1.0;
+  const attackerHeavy = isHeavyArmorActive(attacker, nowMs);
+  const attackMult =
+    (attackerSuper ? 2.15 : attacker.boosting ? 1.55 : 1.0) * (attackerHeavy ? 1.45 : 1.0);
 
-  const baseForce = (6.2 + approachSpeed * 0.58 + attackerSpeed * 0.22) * attackMult;
+  const baseForce = (6.0 + approachSpeed * 0.56 + attackerSpeed * 0.22) * attackMult;
   const rawDamage = Math.min(
-    42,
-    5 + approachSpeed * 0.42 + (attackerSuper ? 18 : attacker.boosting ? 8 : 0)
+    45,
+    5 +
+      approachSpeed * 0.42 +
+      (attackerSuper ? 18 : attacker.boosting ? 8 : 0) +
+      (attackerHeavy ? 7 : 0)
   );
 
   return {

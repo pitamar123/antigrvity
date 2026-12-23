@@ -9,6 +9,8 @@ import {
   type UserState,
 } from 'trystero';
 import { ARENA_RINGS, COUNTDOWN_SECONDS, MAX_PLAYERS, TRYSTERO_APP_ID } from '../game/constants';
+import { DEFAULT_LOBBY_MAP_ID, pickRandomMapId } from '../game/maps';
+import type { MapId } from '../types/game';
 import type {
   GameNetEvent,
   PosePacket,
@@ -92,6 +94,7 @@ export class RoomClient {
     isCreator: false,
   };
   private currentMatch: SharedMatchState | null = null;
+  private lastMapId: MapId | null = null;
   private lastError: string | null = null;
 
   // Connection health & searching state
@@ -513,10 +516,13 @@ export class RoomClient {
     const prevRound = this.currentMatch?.roundId ?? 0;
     const prevWins = this.currentMatch?.totalWins ?? {};
     const now = Date.now();
+    const mapId = pickRandomMapId(this.lastMapId);
+    this.lastMapId = mapId;
 
     const nextMatch: SharedMatchState = {
       phase: 'countdown',
       roundId: prevRound + 1,
+      mapId,
       hostId: this.selfId,
       countdownStartEpoch: now,
       matchStartEpoch: now + COUNTDOWN_SECONDS * 1000,
@@ -546,6 +552,7 @@ export class RoomClient {
     const nextMatch: SharedMatchState = {
       phase: 'lobby',
       roundId: prevRound,
+      mapId: this.currentMatch?.mapId ?? DEFAULT_LOBBY_MAP_ID,
       hostId: this.selfId,
       countdownStartEpoch: 0,
       matchStartEpoch: 0,
