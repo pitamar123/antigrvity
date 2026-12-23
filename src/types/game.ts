@@ -1,5 +1,11 @@
 export type MatchPhase = 'lobby' | 'countdown' | 'playing' | 'gameover';
 
+export type GameMode = 'skycrash' | 'skyball';
+
+export type TeamId = 'cyan' | 'orange';
+
+export type ConnectionQuality = 'excellent' | 'good' | 'fair' | 'poor' | 'offline';
+
 export type PowerUpType = 'shockwave' | 'super_boost' | 'shield' | 'heavy_armor' | 'anchor';
 
 export type MapId =
@@ -27,6 +33,7 @@ export interface PlayerProfile {
   joinedAt: number;
   isBot?: boolean;
   isHost?: boolean;
+  team?: TeamId;
 }
 
 export interface CraftKinematics {
@@ -55,6 +62,27 @@ export interface CraftKinematics {
   lastHitAt: number;
 }
 
+export interface BallState {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  spinX: number;
+  spinZ: number;
+  lastTouchId: string | null;
+  lastTouchTeam: TeamId | null;
+}
+
+export interface GoalBannerInfo {
+  scoringTeam: TeamId;
+  scorerName: string;
+  scorerColor: string;
+  isOwnGoal: boolean;
+  expiresAtEpoch: number;
+}
+
 export interface PowerUpOrb {
   id: string;
   type: PowerUpType;
@@ -81,15 +109,18 @@ export interface ScoreRow {
   nickname: string;
   color: string;
   isBot?: boolean;
+  team?: TeamId;
   placement: number; // 1 = winner
-  knockouts: number;
+  knockouts: number; // KOs in SKYCRASH, or Goals in SKYBALL
   totalWins: number;
   alive: boolean;
 }
 
 export interface HudSnapshot {
+  gameMode: GameMode;
   phase: MatchPhase;
   countdownValue: number; // 3, 2, 1, 0 (GO)
+  isKickoffCountdown: boolean; // true during SKYBALL post-goal kickoff countdown
   mapId: MapId;
   mapName: string;
   mapSubtitle: string;
@@ -108,6 +139,8 @@ export interface HudSnapshot {
   aliveCount: number;
   totalCount: number;
   localAlive: boolean;
+  isLateJoiner: boolean;
+  localTeam: TeamId | null;
   spectatingName: string | null;
   spectatingColor: string | null;
   spectatingDamage: number;
@@ -116,6 +149,14 @@ export interface HudSnapshot {
   currentRingRadius: number;
   killFeed: EliminationEvent[];
   elapsedSeconds: number;
+  // SKYBALL state
+  skyballScoreCyan: number;
+  skyballScoreOrange: number;
+  skyballTimeRemaining: number; // seconds (0..180)
+  skyballOvertime: boolean;
+  goalBanner: GoalBannerInfo | null;
+  winningTeam: TeamId | null;
+  // Perf & victory
   fps: number;
   winnerId: string | null;
   winnerName: string | null;

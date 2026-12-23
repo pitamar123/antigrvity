@@ -119,3 +119,34 @@ export const POWERUP_META: Record<
     description: '6.5s gravity anchor — resists knockback & pulls nearby rivals in!',
   },
 };
+
+// SKYBALL (3D Hover-Craft Rocket Soccer) Constants
+export const SKYBALL_HALF_W = 24.0; // X half-width (total width 48)
+export const SKYBALL_HALF_L = 36.0; // Z half-length (total length 72)
+export const SKYBALL_CORNER_CHAMFER = 6.5; // angled 45-deg corners funnel crosses toward goal
+export const SKYBALL_WALL_HEIGHT = 12.5;
+export const SKYBALL_CEILING_Y = 20.0;
+export const SKYBALL_GOAL_HALF_W = 7.8;
+export const SKYBALL_GOAL_HEIGHT = 8.4;
+export const SKYBALL_GOAL_DEPTH = 5.6;
+export const SKYBALL_BALL_RADIUS = 2.05;
+export const SKYBALL_MATCH_DURATION_MS = 180_000; // 3:00 regulation
+export const SKYBALL_GOAL_CELEBRATION_MS = 2800;
+export const SKYBALL_KICKOFF_SECONDS = 3;
+export const SKYBALL_MAX_POWERUPS = 4;
+export const SKYBALL_POWERUP_INTERVAL_MS = 6500;
+
+export const TEAM_COLORS = {
+  cyan: {
+    name: 'Team Cyan',
+    short: 'CYAN',
+    hex: '#00e5ff',
+    dark: '#0c3b4d',
+  },
+  orange: {
+    name: 'Team Orange',
+    short: 'ORANGE',
+    hex: '#ff7a1a',
+    dark: '#4d220a',
+  },
+} as const;

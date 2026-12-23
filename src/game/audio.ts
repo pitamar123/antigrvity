@@ -372,6 +372,97 @@ export class SoundEngine {
     });
   }
 
+  public playBallKick(powerShot = false): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+
+    // Elastic resonant plasma-ball thump
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(powerShot ? 240 : 175, now);
+    osc.frequency.exponentialRampToValueAtTime(powerShot ? 52 : 64, now + (powerShot ? 0.24 : 0.16));
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(powerShot ? 0.55 : 0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (powerShot ? 0.26 : 0.18));
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.28);
+
+    if (powerShot) {
+      // Crisp supersonic crack for boost power shots
+      const snap = this.ctx.createOscillator();
+      snap.type = 'triangle';
+      snap.frequency.setValueAtTime(920, now);
+      snap.frequency.exponentialRampToValueAtTime(220, now + 0.14);
+
+      const sGain = this.ctx.createGain();
+      sGain.gain.setValueAtTime(0.26, now);
+      sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+      snap.connect(sGain);
+      sGain.connect(this.masterGain);
+      snap.start(now);
+      snap.stop(now + 0.18);
+    }
+  }
+
+  public playGoalHorn(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+
+    // Deep brassy stadium goal horn chord
+    const hornFreqs = [130.81, 196.0, 261.63, 329.63];
+    hornFreqs.forEach((freq) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.linearRampToValueAtTime(freq * 1.015, now + 0.12);
+
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(1600, now);
+      filt.frequency.exponentialRampToValueAtTime(750, now + 0.85);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.14, now + 0.05);
+      gain.gain.setValueAtTime(0.14, now + 0.55);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.92);
+
+      osc.connect(filt);
+      filt.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.95);
+    });
+
+    // Bright celebratory rising chime over the horn
+    const chime = [523.25, 659.25, 783.99, 1046.5];
+    chime.forEach((f, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + 0.16 + i * 0.09;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.18, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
   public dispose(): void {
     this.setBoostActive(false);
     if (this.ctx) {

@@ -3,7 +3,7 @@ import { ARENA_RINGS, NEON_COLORS } from './game/constants';
 import { SkycrashEngine } from './game/engine';
 import { DEFAULT_LOBBY_MAP_ID, getMapDefinition } from './game/maps';
 import { generateRoomCode, getRoomCodeFromUrl, RoomClient } from './net/room';
-import type { HudSnapshot, QualityTier } from './types/game';
+import type { GameMode, HudSnapshot, QualityTier } from './types/game';
 import type { RoomStatusSnapshot } from './types/net';
 import { CountdownOverlay } from './ui/CountdownOverlay';
 import { HudOverlay } from './ui/HudOverlay';
@@ -19,8 +19,10 @@ const SHOW_FPS_STORAGE_KEY = 'skycrash_show_fps_v1';
 const DEFAULT_MAP = getMapDefinition(DEFAULT_LOBBY_MAP_ID);
 
 const INITIAL_HUD: HudSnapshot = {
+  gameMode: 'skycrash',
   phase: 'lobby',
   countdownValue: 0,
+  isKickoffCountdown: false,
   mapId: DEFAULT_MAP.id,
   mapName: DEFAULT_MAP.name,
   mapSubtitle: DEFAULT_MAP.subtitle,
@@ -39,6 +41,8 @@ const INITIAL_HUD: HudSnapshot = {
   aliveCount: 0,
   totalCount: 0,
   localAlive: true,
+  isLateJoiner: false,
+  localTeam: null,
   spectatingName: null,
   spectatingColor: null,
   spectatingDamage: 0,
@@ -47,6 +51,12 @@ const INITIAL_HUD: HudSnapshot = {
   currentRingRadius: ARENA_RINGS,
   killFeed: [],
   elapsedSeconds: 0,
+  skyballScoreCyan: 0,
+  skyballScoreOrange: 0,
+  skyballTimeRemaining: 180,
+  skyballOvertime: false,
+  goalBanner: null,
+  winningTeam: null,
   fps: 60,
   winnerId: null,
   winnerName: null,
@@ -57,14 +67,21 @@ const INITIAL_HUD: HudSnapshot = {
 const INITIAL_ROOM_STATUS: RoomStatusSnapshot = {
   status: 'idle',
   connected: false,
+  reconnecting: false,
   roomCode: null,
   selfId: null,
   hostId: null,
   isHost: false,
   isCreator: false,
+  selectedMode: 'skycrash',
   players: [],
+  modeVotes: { skycrash: 0, skyball: 0 },
+  localVote: null,
   relaysConnected: 0,
   relaysTotal: 14,
+  pingMs: null,
+  connectionQuality: 'offline',
+  hostMigratedNotice: null,
   searchElapsedSec: 0,
   searchTimedOut: false,
   peerFailures: 0,
@@ -97,6 +114,11 @@ function loadInitialShowFps(): boolean {
   return localStorage.getItem(SHOW_FPS_STORAGE_KEY) === '1';
 }
 
+function loadInitialMode(): GameMode {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('mode') === 'skyball' ? 'skyball' : 'skycrash';
+}
+
 const QUALITY_ORDER: QualityTier[] = ['low', 'medium', 'high'];
 
 export const App: React.FC = () => {
@@ -106,6 +128,7 @@ export const App: React.FC = () => {
 
   const [nickname, setNickname] = useState<string>(loadInitialNickname);
   const [color, setColor] = useState<string>(loadInitialColor);
+  const [selectedMode, setSelectedMode] = useState<GameMode>(loadInitialMode);
   const [urlInviteCode] = useState<string | null>(() => getRoomCodeFromUrl());
   const [joinCodeInput, setJoinCodeInput] = useState<string>(() => getRoomCodeFromUrl() ?? '');
   const [roomStatus, setRoomStatus] = useState<RoomStatusSnapshot>(INITIAL_ROOM_STATUS);
@@ -154,6 +177,9 @@ export const App: React.FC = () => {
       onRemotePose: (userId, pose) => {
         engineRef.current?.receiveRemotePose(userId, pose);
       },
+      onBallSync: (tuple) => {
+        engineRef.current?.receiveBallSync(tuple);
+      },
       onNetEvent: (evt, fromUserId) => {
         engineRef.current?.receiveNetEvent(evt, fromUserId);
       },
@@ -168,6 +194,7 @@ export const App: React.FC = () => {
       {
         onHudUpdate: (snapshot) => setHud(snapshot),
         onSendPose: (pose) => roomClient.sendPose(pose),
+        onSendBallSync: (tuple) => roomClient.sendBallSync(tuple),
         onSendEvent: (evt) => roomClient.sendEvent(evt),
         onHostUpdateMatch: (next) => roomClient.publishMatchState(next),
         onMuteChanged: (isMuted) => setMuted(isMuted),
@@ -179,7 +206,7 @@ export const App: React.FC = () => {
     setQuality(engine.getQuality());
 
     return () => {
-      void roomClient.leave(false);
+      roomClient.dispose();
       engine.dispose();
       engineRef.current = null;
       roomRef.current = null;
@@ -219,13 +246,26 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const handleSelectMode = useCallback((mode: GameMode) => {
+    setSelectedMode(mode);
+    roomRef.current?.setGameMode(mode);
+  }, []);
+
+  const handleSwapTeam = useCallback(() => {
+    roomRef.current?.swapLocalTeam();
+  }, []);
+
+  const handleVoteMode = useCallback((mode: GameMode) => {
+    roomRef.current?.voteNextMode(mode);
+  }, []);
+
   const handleCreateRoom = useCallback(() => {
     engineRef.current?.audio.unlock();
     setIsSolo(false);
     const code = generateRoomCode();
     setJoinCodeInput(code);
-    void roomRef.current?.join(code, nickname, color, true);
-  }, [nickname, color]);
+    void roomRef.current?.join(code, nickname, color, true, selectedMode);
+  }, [nickname, color, selectedMode]);
 
   const handleJoinRoom = useCallback(
     (code: string) => {
@@ -253,21 +293,37 @@ export const App: React.FC = () => {
     roomRef.current?.startMatch();
   }, []);
 
-  const handleStartSoloMode = useCallback(() => {
-    if (roomStatus.status !== 'idle') {
-      void roomRef.current?.leave(true);
-    }
-    setIsSolo(true);
-    engineRef.current?.startSoloMatch(nickname, color, 7);
-  }, [nickname, color, roomStatus.status]);
+  const handleStartSoloMode = useCallback(
+    (mode: GameMode) => {
+      if (roomStatus.status !== 'idle') {
+        void roomRef.current?.leave(true);
+      }
+      setSelectedMode(mode);
+      setIsSolo(true);
+      // 3v3 (5 bots + player = 6 crafts) in SKYBALL; 8 crafts (7 bots) in SKYCRASH
+      const bots = mode === 'skyball' ? 5 : 7;
+      engineRef.current?.startSoloMatch(nickname, color, bots, mode);
+    },
+    [nickname, color, roomStatus.status]
+  );
 
-  const handlePlayAgain = useCallback(() => {
-    if (isSolo) {
-      engineRef.current?.startSoloMatch(nickname, color, 7);
-    } else if (roomStatus.isHost) {
-      roomRef.current?.startMatch();
-    }
-  }, [isSolo, nickname, color, roomStatus.isHost]);
+  const handlePlayAgain = useCallback(
+    (modeOverride?: GameMode) => {
+      if (isSolo) {
+        const nextMode = modeOverride ?? hud.gameMode;
+        setSelectedMode(nextMode);
+        engineRef.current?.startSoloMatch(
+          nickname,
+          color,
+          nextMode === 'skyball' ? 5 : 7,
+          nextMode
+        );
+      } else if (roomStatus.isHost) {
+        roomRef.current?.startMatch(modeOverride);
+      }
+    },
+    [isSolo, hud.gameMode, nickname, color, roomStatus.isHost]
+  );
 
   const handleBackToLobby = useCallback(() => {
     if (isSolo) {
@@ -320,6 +376,7 @@ export const App: React.FC = () => {
     : roomStatus.roomCode
       ? `Room ${roomStatus.roomCode}`
       : 'Arena';
+  const showCountdown = hud.phase === 'countdown' || hud.isKickoffCountdown;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#182334]">
@@ -331,6 +388,7 @@ export const App: React.FC = () => {
         <LobbyScreen
           nickname={nickname}
           color={color}
+          selectedMode={selectedMode}
           joinCodeInput={joinCodeInput}
           invitedFromUrl={Boolean(urlInviteCode)}
           roomStatus={roomStatus}
@@ -341,6 +399,8 @@ export const App: React.FC = () => {
           fps={hud.fps}
           onNicknameChange={setNickname}
           onColorChange={setColor}
+          onSelectMode={handleSelectMode}
+          onSwapTeam={handleSwapTeam}
           onJoinCodeInputChange={setJoinCodeInput}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
@@ -354,10 +414,12 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Countdown Overlay with Map Banner */}
-      {hud.phase === 'countdown' && (
+      {/* Countdown Overlay (Initial Map Banner OR Post-Goal SKYBALL Kickoff) */}
+      {showCountdown && (
         <CountdownOverlay
           value={hud.countdownValue}
+          gameMode={hud.gameMode}
+          isKickoff={hud.isKickoffCountdown}
           mapName={hud.mapName}
           mapSubtitle={hud.mapSubtitle}
           mapBadgeColor={hud.mapBadgeColor}
@@ -370,6 +432,12 @@ export const App: React.FC = () => {
         <HudOverlay
           hud={hud}
           modeLabel={modeLabel}
+          isMultiplayer={!isSolo && roomStatus.connected}
+          isHost={roomStatus.isHost}
+          pingMs={roomStatus.pingMs}
+          connectionQuality={roomStatus.connectionQuality}
+          reconnecting={roomStatus.reconnecting}
+          hostMigratedNotice={roomStatus.hostMigratedNotice}
           muted={muted}
           touch={isTouch}
           quality={quality}
@@ -394,13 +462,16 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Post-Round Scoreboard */}
+      {/* Post-Round Scoreboard + Between-Round Mode Voting */}
       {hud.phase === 'gameover' && (
         <ScoreboardModal
           hud={hud}
           isSolo={isSolo}
           isHost={roomStatus.isHost}
           selfId={isSolo ? 'local' : roomStatus.selfId ?? 'local'}
+          modeVotes={roomStatus.modeVotes}
+          localVote={roomStatus.localVote}
+          onVoteMode={handleVoteMode}
           onPlayAgain={handlePlayAgain}
           onBackToLobby={handleBackToLobby}
         />

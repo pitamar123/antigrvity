@@ -256,6 +256,46 @@ export class ParticleSystem {
     }
   }
 
+  public emitBallTrail(x: number, y: number, z: number, colorHex: string): void {
+    for (let i = 0; i < 2; i++) {
+      this.spawnOne(
+        x + (Math.random() - 0.5) * 1.1,
+        y + (Math.random() - 0.5) * 1.1,
+        z + (Math.random() - 0.5) * 1.1,
+        (Math.random() - 0.5) * 2.5,
+        0.6 + Math.random() * 1.8,
+        (Math.random() - 0.5) * 2.5,
+        i === 0 ? colorHex : '#ffffff',
+        1.05 + Math.random() * 0.45,
+        0.28 + Math.random() * 0.16
+      );
+    }
+  }
+
+  public emitGoalExplosion(x: number, y: number, z: number, teamHex: string): void {
+    this.spawnShockwaveRing(x, Math.max(0.5, y), z, teamHex, 24);
+    this.spawnShockwaveRing(x, Math.max(0.8, y + 0.5), z, '#ffffff', 16);
+    this.spawnShockwaveRing(x, Math.max(1.2, y + 1.0), z, '#ffd000', 11);
+
+    // Massive celebratory burst blasting back toward midfield
+    const inwardZ = z > 0 ? -1 : 1;
+    for (let i = 0; i < 68; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const spread = 6 + Math.random() * 20;
+      this.spawnOne(
+        x + (Math.random() - 0.5) * 3.5,
+        Math.max(1.0, y) + (Math.random() - 0.5) * 2.5,
+        z,
+        Math.cos(theta) * spread,
+        5 + Math.random() * 16,
+        Math.sin(theta) * spread * 0.65 + inwardZ * (8 + Math.random() * 16),
+        i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? teamHex : '#ffd000',
+        1.5 + Math.random() * 1.25,
+        0.85 + Math.random() * 0.55
+      );
+    }
+  }
+
   public spawnShockwaveRing(
     x: number,
     y: number,

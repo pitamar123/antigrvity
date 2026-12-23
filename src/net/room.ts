@@ -8,16 +8,26 @@ import {
   type Unsubscribe,
   type UserState,
 } from 'trystero';
-import { ARENA_RINGS, COUNTDOWN_SECONDS, MAX_PLAYERS, TRYSTERO_APP_ID } from '../game/constants';
+import {
+  ARENA_RINGS,
+  COUNTDOWN_SECONDS,
+  MAX_PLAYERS,
+  SKYBALL_MATCH_DURATION_MS,
+  TRYSTERO_APP_ID,
+} from '../game/constants';
 import { DEFAULT_LOBBY_MAP_ID, pickRandomMapId } from '../game/maps';
-import type { MapId } from '../types/game';
-import type {
-  GameNetEvent,
-  PosePacket,
-  RoomConnectionStatus,
-  RoomStatusSnapshot,
-  SharedMatchState,
-  UserProfilePayload,
+import type { ConnectionQuality, GameMode, MapId, TeamId } from '../types/game';
+import {
+  packPose,
+  unpackPose,
+  type CompactBallTuple,
+  type CompactPoseTuple,
+  type GameNetEvent,
+  type PosePacket,
+  type RoomConnectionStatus,
+  type RoomStatusSnapshot,
+  type SharedMatchState,
+  type UserProfilePayload,
 } from '../types/net';
 import { getDetectedClockSkewMs, syncClock, wasClockPatched } from './clock';
 import { buildIceConfig } from './ice';
@@ -66,9 +76,65 @@ export function buildInviteLink(code: string): string {
   return url.toString();
 }
 
+export function computeConnectionQuality(
+  pingMs: number | null,
+  connected: boolean,
+  reconnecting: boolean,
+  relaysOpen: number
+): ConnectionQuality {
+  if (!connected) return 'offline';
+  if (reconnecting || relaysOpen === 0) return 'poor';
+  if (pingMs === null) return 'excellent';
+  if (pingMs <= 75) return 'excellent';
+  if (pingMs <= 145) return 'good';
+  if (pingMs <= 240) return 'fair';
+  return 'poor';
+}
+
+/**
+ * Deterministic auto-balancer for up to 5v5 teams that respects players' Swap Team choices
+ * while preventing lopsided teams when new players join.
+ */
+function assignBalancedTeams(
+  candidates: Array<{ id: string; preferredTeam?: TeamId | null }>
+): Record<string, TeamId> {
+  const result: Record<string, TeamId> = {};
+  let cyanCount = 0;
+  let orangeCount = 0;
+  const maxPerTeam = Math.max(1, Math.ceil(candidates.length / 2));
+
+  // First honor explicit team choices while room exists on that team
+  const unassigned: Array<{ id: string; preferredTeam?: TeamId | null }> = [];
+  for (const c of candidates) {
+    if (c.preferredTeam === 'cyan' && cyanCount < maxPerTeam) {
+      result[c.id] = 'cyan';
+      cyanCount++;
+    } else if (c.preferredTeam === 'orange' && orangeCount < maxPerTeam) {
+      result[c.id] = 'orange';
+      orangeCount++;
+    } else {
+      unassigned.push(c);
+    }
+  }
+
+  // Auto-balance everyone else evenly
+  for (const c of unassigned) {
+    if (cyanCount <= orangeCount) {
+      result[c.id] = 'cyan';
+      cyanCount++;
+    } else {
+      result[c.id] = 'orange';
+      orangeCount++;
+    }
+  }
+
+  return result;
+}
+
 export interface RoomClientCallbacks {
   onStatusChange: (status: RoomStatusSnapshot) => void;
   onRemotePose: (userId: string, pose: PosePacket) => void;
+  onBallSync: (tuple: CompactBallTuple) => void;
   onNetEvent: (event: GameNetEvent, fromUserId: string) => void;
   onClockOffsetChange?: (offsetMs: number) => void;
 }
@@ -78,11 +144,13 @@ export class RoomClient {
   private room: Room | null = null;
   private profileState: UserState<UserProfilePayload | null> | null = null;
   private matchState: SharedState<SharedMatchState | null> | null = null;
-  private poseAction: MessageAction<PosePacket> | null = null;
+  private poseAction: MessageAction<CompactPoseTuple | PosePacket> | null = null;
+  private ballAction: MessageAction<CompactBallTuple> | null = null;
   private eventAction: MessageAction<GameNetEvent> | null = null;
   private unsubs: Unsubscribe[] = [];
 
   private status: RoomConnectionStatus = 'idle';
+  private reconnecting = false;
   private roomCode: string | null = null;
   private selfId: string | null = null;
   private isCreator = false;
@@ -92,35 +160,98 @@ export class RoomClient {
     color: '#00f5ff',
     joinedAt: Date.now(),
     isCreator: false,
+    preferredTeam: null,
+    modeVote: null,
   };
+  private selectedMode: GameMode = 'skycrash';
   private currentMatch: SharedMatchState | null = null;
   private lastMapId: MapId | null = null;
   private lastError: string | null = null;
 
-  // Connection health & searching state
+  // Connection health, searching & auto-reconnect state
   private joinSeq = 0;
   private searchStartedAt = 0;
   private searchTimedOut = false;
   private hasAutoRetried = false;
   private peerFailures = 0;
+  private zeroRelayTicks = 0;
   private statusPollTimer: number | null = null;
 
-  // Host gameplay clock synchronization
+  // Seamless host migration state
+  private lastKnownHostId: string | null = null;
+  private hostMigratedNotice: string | null = null;
+  private hostNoticeTimer: number | null = null;
+
+  // Live ping & host gameplay clock synchronization
   private clockSyncTimer: number | null = null;
   private clockWarmupTimers: number[] = [];
   private clockPingSeq = 0;
   private clockSamples: Array<{ rtt: number; offset: number }> = [];
   private lastSyncedHostId: string | null = null;
+  private localPingMs: number | null = null;
+  private peerRttByUserId = new Map<string, { rtt: number; at: number }>();
+
+  // Browser online/offline recovery listeners
+  private onlineListenerBound = false;
 
   constructor(callbacks: RoomClientCallbacks) {
     this.callbacks = callbacks;
+    this.bindNetworkListeners();
   }
+
+  private bindNetworkListeners(): void {
+    if (this.onlineListenerBound || typeof window === 'undefined') return;
+    this.onlineListenerBound = true;
+    window.addEventListener('offline', this.handleWindowOffline);
+    window.addEventListener('online', this.handleWindowOnline);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  private handleWindowOffline = (): void => {
+    if (!this.roomCode || this.status === 'idle') return;
+    this.reconnecting = true;
+    this.emitStatus();
+  };
+
+  private handleWindowOnline = (): void => {
+    if (!this.roomCode || this.status === 'idle') return;
+    this.reconnecting = true;
+    try {
+      setRelayConnectivity('online');
+    } catch {
+      // Ignore if unavailable
+    }
+    this.emitStatus();
+    void this.openRoomAttempt(
+      this.roomCode,
+      this.localProfile.nickname,
+      this.localProfile.color,
+      this.isCreator,
+      true
+    );
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible' && this.roomCode && this.status === 'connected') {
+      try {
+        setRelayConnectivity('online');
+      } catch {
+        // Ignore
+      }
+      const { open } = this.getRelayCounts();
+      if (open === 0) {
+        this.reconnecting = true;
+        this.emitStatus();
+      }
+    }
+  };
 
   public async join(
     rawCode: string,
     nickname: string,
     color: string,
-    isCreator = false
+    isCreator = false,
+    initialMode?: GameMode
   ): Promise<void> {
     const code = normalizeRoomCode(rawCode);
     if (code.length !== 4) {
@@ -129,10 +260,15 @@ export class RoomClient {
       return;
     }
 
+    if (initialMode) {
+      this.selectedMode = initialMode;
+    }
+
     this.searchStartedAt = performance.now();
     this.searchTimedOut = false;
     this.hasAutoRetried = false;
     this.peerFailures = 0;
+    this.reconnecting = false;
 
     await this.openRoomAttempt(code, nickname, color, isCreator, false);
   }
@@ -149,6 +285,7 @@ export class RoomClient {
     this.hasAutoRetried = false;
     this.peerFailures = 0;
     this.lastError = null;
+    this.reconnecting = true;
 
     await this.openRoomAttempt(code, nick, color, creator, false);
   }
@@ -161,8 +298,10 @@ export class RoomClient {
     isAutoRetry: boolean
   ): Promise<void> {
     const seq = ++this.joinSeq;
+    const preservedTeam = this.localProfile.preferredTeam ?? null;
+    const preservedVote = this.localProfile.modeVote ?? null;
 
-    await this.teardownRoomOnly();
+    await this.teardownRoomOnly(isAutoRetry);
     if (seq !== this.joinSeq) return;
 
     this.roomCode = code;
@@ -170,7 +309,7 @@ export class RoomClient {
     if (!isAutoRetry) {
       this.lastError = null;
       this.status = 'connecting';
-    } else {
+    } else if (this.status !== 'connected') {
       this.status = 'searching';
     }
     this.localJoinedAt = Date.now();
@@ -179,6 +318,8 @@ export class RoomClient {
       color,
       joinedAt: this.localJoinedAt,
       isCreator,
+      preferredTeam: preservedTeam,
+      modeVote: preservedVote,
     };
 
     setRoomCodeInUrl(code);
@@ -188,11 +329,10 @@ export class RoomClient {
     await syncClock(2500);
     if (seq !== this.joinSeq) return;
 
-    // 2. Build STUN + port 80/443 TURN ICE configuration
+    // 2. Build fast Google + Cloudflare STUN + port 80/443 TURN ICE configuration
     const ice = await buildIceConfig();
     if (seq !== this.joinSeq) return;
 
-    // Ensure Trystero relay sockets are online (recovers after mobile sleep/tab switches)
     try {
       setRelayConnectivity('online');
     } catch {
@@ -218,12 +358,14 @@ export class RoomClient {
 
     const profileState = room.makeUserState<UserProfilePayload>('profile', null);
     const matchState = room.makeState<SharedMatchState>('match', null);
-    const poseAction = room.makeAction<PosePacket>('pose');
+    const poseAction = room.makeAction<CompactPoseTuple | PosePacket>('pose');
+    const ballAction = room.makeAction<CompactBallTuple>('ball');
     const eventAction = room.makeAction<GameNetEvent>('event');
 
     this.profileState = profileState;
     this.matchState = matchState;
     this.poseAction = poseAction;
+    this.ballAction = ballAction;
     this.eventAction = eventAction;
 
     this.unsubs.push(
@@ -254,14 +396,17 @@ export class RoomClient {
       room.onUserJoin(() => {
         if (this.room !== room) return;
         this.markPeerActivity();
+        this.checkHostMigration();
         this.emitStatus();
         this.ensureClockSyncSchedule();
       })
     );
 
     this.unsubs.push(
-      room.onUserLeave(() => {
+      room.onUserLeave((ctx) => {
         if (this.room !== room) return;
+        this.peerRttByUserId.delete(ctx.userId);
+        this.checkHostMigration();
         this.emitStatus();
         this.ensureClockSyncSchedule();
       })
@@ -274,6 +419,7 @@ export class RoomClient {
           if (!ctx.self) {
             this.markPeerActivity();
           }
+          this.checkHostMigration();
           this.emitStatus();
           this.ensureClockSyncSchedule();
         },
@@ -287,6 +433,7 @@ export class RoomClient {
           if (this.room !== room) return;
           this.currentMatch = value;
           if (value) {
+            this.selectedMode = value.gameMode ?? 'skycrash';
             this.markPeerActivity();
           }
           this.emitStatus();
@@ -296,8 +443,14 @@ export class RoomClient {
     );
 
     this.unsubs.push(
-      poseAction.onMessage((pose, ctx) => {
-        this.callbacks.onRemotePose(ctx.userId, pose);
+      poseAction.onMessage((rawPose, ctx) => {
+        this.callbacks.onRemotePose(ctx.userId, unpackPose(rawPose));
+      })
+    );
+
+    this.unsubs.push(
+      ballAction.onMessage((tuple) => {
+        this.callbacks.onBallSync(tuple);
       })
     );
 
@@ -325,23 +478,72 @@ export class RoomClient {
     const remoteCount = Object.keys(room.getUsers()).length;
     if (this.isCreator || remoteCount > 0) {
       this.status = 'connected';
+      this.reconnecting = false;
       this.searchTimedOut = false;
       this.lastError = null;
+      // Publish initial lobby state with selected game mode if creator opened a fresh room
+      if (this.isCreator && !this.currentMatch) {
+        this.publishLobbyModeState(this.selectedMode);
+      }
     } else {
       this.status = 'searching';
     }
 
     this.startStatusPolling();
+    this.checkHostMigration();
     this.emitStatus();
     this.ensureClockSyncSchedule();
   }
 
   private markPeerActivity(): void {
-    if (this.status === 'searching' || this.status === 'connecting') {
+    if (this.status === 'searching' || this.status === 'connecting' || this.reconnecting) {
       this.status = 'connected';
+      this.reconnecting = false;
       this.searchTimedOut = false;
       this.lastError = null;
     }
+  }
+
+  /**
+   * Seamless Host Migration: if the previous host leaves mid-lobby or mid-match,
+   * the newly elected deterministic host immediately adopts authoritative match state
+   * without kicking anyone or resetting the round.
+   */
+  private checkHostMigration(): void {
+    const snap = this.getSnapshot();
+    if (!snap.connected || !snap.hostId || !this.selfId) return;
+
+    if (this.lastKnownHostId && this.lastKnownHostId !== snap.hostId) {
+      const newHostPlayer = snap.players.find((p) => p.id === snap.hostId);
+      const notice =
+        snap.hostId === this.selfId
+          ? 'Host left — you are now Host!'
+          : `Host migrated to ${newHostPlayer?.nickname ?? 'new pilot'}`;
+      this.setHostMigrationNotice(notice);
+    }
+    this.lastKnownHostId = snap.hostId;
+
+    // If we just became host while a match state exists with an older hostId, adopt it immediately!
+    if (snap.isHost && this.matchState && this.currentMatch && this.currentMatch.hostId !== this.selfId) {
+      const migrated: SharedMatchState = {
+        ...this.currentMatch,
+        hostId: this.selfId,
+      };
+      this.currentMatch = migrated;
+      void this.matchState.set(migrated);
+    }
+  }
+
+  private setHostMigrationNotice(text: string): void {
+    this.hostMigratedNotice = text;
+    if (this.hostNoticeTimer !== null) {
+      window.clearTimeout(this.hostNoticeTimer);
+    }
+    this.hostNoticeTimer = window.setTimeout(() => {
+      this.hostMigratedNotice = null;
+      this.hostNoticeTimer = null;
+      this.emitStatus();
+    }, 4500);
   }
 
   private getRelayCounts(): { open: number; total: number } {
@@ -363,20 +565,54 @@ export class RoomClient {
 
   private startStatusPolling(): void {
     this.stopStatusPolling();
+    this.zeroRelayTicks = 0;
     this.statusPollTimer = window.setInterval(() => {
       if (!this.room || !this.roomCode) return;
 
       const remoteCount = Object.keys(this.room.getUsers()).length;
+      const { open } = this.getRelayCounts();
+
       if (this.status === 'searching' && remoteCount > 0) {
         this.markPeerActivity();
+      }
+
+      // Detect dropped relays while connected & auto-heal
+      if (this.status === 'connected') {
+        if (open === 0 && navigator.onLine !== false) {
+          this.zeroRelayTicks++;
+          if (this.zeroRelayTicks >= 3 && !this.reconnecting) {
+            this.reconnecting = true;
+            try {
+              setRelayConnectivity('online');
+            } catch {
+              // Ignore
+            }
+          }
+          if (this.zeroRelayTicks >= 7) {
+            this.zeroRelayTicks = 0;
+            void this.openRoomAttempt(
+              this.roomCode,
+              this.localProfile.nickname,
+              this.localProfile.color,
+              this.isCreator,
+              true
+            );
+            return;
+          }
+        } else if (open > 0) {
+          this.zeroRelayTicks = 0;
+          if (this.reconnecting) {
+            this.reconnecting = false;
+          }
+        }
       }
 
       if (this.status === 'searching') {
         const elapsed = this.getSearchElapsedSec();
 
-        // One automatic reconnect burst at 9s to handle stale sockets or host app-switching
         if (elapsed >= AUTO_RETRY_SEC && !this.hasAutoRetried) {
           this.hasAutoRetried = true;
+          this.reconnecting = true;
           void this.openRoomAttempt(
             this.roomCode,
             this.localProfile.nickname,
@@ -389,7 +625,6 @@ export class RoomClient {
 
         if (elapsed >= SEARCH_TIMEOUT_SEC && !this.searchTimedOut) {
           this.searchTimedOut = true;
-          const { open } = this.getRelayCounts();
           if (open === 0) {
             this.lastError =
               'Could not reach any signaling relays (0 connected). Your Wi-Fi, school network, or VPN may block WebSockets — try mobile data or another network.';
@@ -424,6 +659,7 @@ export class RoomClient {
       this.stopClockSync();
       this.lastSyncedHostId = snap.hostId;
       this.clockSamples = [];
+      this.localPingMs = null;
       this.callbacks.onClockOffsetChange?.(0);
       return;
     }
@@ -432,10 +668,10 @@ export class RoomClient {
       this.stopClockSync();
       this.lastSyncedHostId = snap.hostId;
       this.clockSamples = [];
-      // Quick warmup pings, then steady refresh every 18s
-      this.clockWarmupTimers.push(window.setTimeout(() => this.sendClockPing(), 250));
-      this.clockWarmupTimers.push(window.setTimeout(() => this.sendClockPing(), 1300));
-      this.clockSyncTimer = window.setInterval(() => this.sendClockPing(), 18000);
+      // Quick warmup pings, then live 3-second heartbeat for Ping HUD + tight clock sync
+      this.clockWarmupTimers.push(window.setTimeout(() => this.sendClockPing(), 220));
+      this.clockWarmupTimers.push(window.setTimeout(() => this.sendClockPing(), 1100));
+      this.clockSyncTimer = window.setInterval(() => this.sendClockPing(), 3000);
     }
   }
 
@@ -458,6 +694,7 @@ export class RoomClient {
       targetId: snap.hostId,
       seq: ++this.clockPingSeq,
       clientSentMs: Date.now(),
+      reportedRttMs: this.localPingMs ?? undefined,
     });
   }
 
@@ -467,6 +704,9 @@ export class RoomClient {
   ): void {
     if (!this.selfId) return;
     if (evt.targetId !== this.selfId) return;
+    if (typeof evt.reportedRttMs === 'number' && Number.isFinite(evt.reportedRttMs)) {
+      this.peerRttByUserId.set(fromUserId, { rtt: evt.reportedRttMs, at: performance.now() });
+    }
     this.sendEvent({
       kind: 'clock_pong',
       targetId: fromUserId,
@@ -482,22 +722,40 @@ export class RoomClient {
     const rtt = recvMs - evt.clientSentMs;
     if (rtt < 0 || rtt > 3000) return;
 
+    this.localPingMs = Math.max(1, Math.round(rtt));
     const offset = Math.round(evt.hostNowMs - (evt.clientSentMs + rtt / 2));
     this.clockSamples.push({ rtt, offset });
     if (this.clockSamples.length > 6) {
       this.clockSamples.shift();
     }
 
-    // Lowest-RTT sample has the least asymmetric queueing jitter
     let best = this.clockSamples[0];
     for (const s of this.clockSamples) {
       if (s.rtt < best.rtt) best = s;
     }
     this.callbacks.onClockOffsetChange?.(best.offset);
+    this.emitStatus();
+  }
+
+  private getEffectivePingMs(isHost: boolean): number | null {
+    if (!isHost) return this.localPingMs;
+    const now = performance.now();
+    const values: number[] = [];
+    for (const [uid, entry] of this.peerRttByUserId.entries()) {
+      if (now - entry.at > 12000) {
+        this.peerRttByUserId.delete(uid);
+      } else {
+        values.push(entry.rtt);
+      }
+    }
+    if (values.length === 0) return null;
+    const sum = values.reduce((acc, v) => acc + v, 0);
+    return Math.round(sum / values.length);
   }
 
   public updateLocalProfile(nickname: string, color: string): void {
     this.localProfile = {
+      ...this.localProfile,
       nickname: nickname.trim() || 'Pilot',
       color,
       joinedAt: this.localJoinedAt,
@@ -509,9 +767,86 @@ export class RoomClient {
     this.emitStatus();
   }
 
-  public startMatch(): void {
+  public swapLocalTeam(): void {
+    const snap = this.getSnapshot();
+    const selfPlayer = snap.players.find((p) => p.id === this.selfId);
+    const currentTeam: TeamId = selfPlayer?.team ?? this.localProfile.preferredTeam ?? 'cyan';
+    const nextTeam: TeamId = currentTeam === 'cyan' ? 'orange' : 'cyan';
+    this.localProfile = {
+      ...this.localProfile,
+      preferredTeam: nextTeam,
+    };
+    if (this.profileState) {
+      void this.profileState.set({ ...this.localProfile });
+    }
+    this.emitStatus();
+  }
+
+  public voteNextMode(mode: GameMode): void {
+    const roundId = this.currentMatch?.roundId ?? 0;
+    this.localProfile = {
+      ...this.localProfile,
+      modeVote: { roundId, mode },
+    };
+    if (this.profileState) {
+      void this.profileState.set({ ...this.localProfile });
+    }
+    this.emitStatus();
+  }
+
+  public setGameMode(mode: GameMode): void {
+    this.selectedMode = mode;
+    const snap = this.getSnapshot();
+    if (snap.connected && snap.isHost && this.matchState && this.selfId) {
+      if (!this.currentMatch || this.currentMatch.phase === 'lobby') {
+        this.publishLobbyModeState(mode);
+      }
+    }
+    this.emitStatus();
+  }
+
+  private publishLobbyModeState(mode: GameMode): void {
+    if (!this.matchState || !this.selfId) return;
+    const prevRound = this.currentMatch?.roundId ?? 0;
+    const prevWins = this.currentMatch?.totalWins ?? {};
+    const nextMatch: SharedMatchState = {
+      gameMode: mode,
+      phase: 'lobby',
+      roundId: prevRound,
+      mapId: this.currentMatch?.mapId ?? DEFAULT_LOBBY_MAP_ID,
+      hostId: this.selfId,
+      countdownStartEpoch: 0,
+      matchStartEpoch: 0,
+      spawnOrder: [],
+      teams: {},
+      tileDrops: {},
+      powerUps: [],
+      eliminatedIds: [],
+      killCounts: {},
+      totalWins: { ...prevWins },
+      winnerId: null,
+      winningTeam: null,
+      scoreboard: [],
+      shrinkRingIndex: ARENA_RINGS,
+    };
+    this.currentMatch = nextMatch;
+    void this.matchState.set(nextMatch);
+  }
+
+  public startMatch(modeOverride?: GameMode): void {
     const snap = this.getSnapshot();
     if (!snap.connected || !snap.isHost || !this.matchState || !this.selfId) return;
+
+    // Pick mode: explicit override > winning between-round vote > currently selected mode
+    let gameMode = modeOverride ?? snap.selectedMode;
+    if (!modeOverride && this.currentMatch?.phase === 'gameover') {
+      if (snap.modeVotes.skyball > snap.modeVotes.skycrash) {
+        gameMode = 'skyball';
+      } else if (snap.modeVotes.skycrash > snap.modeVotes.skyball) {
+        gameMode = 'skycrash';
+      }
+    }
+    this.selectedMode = gameMode;
 
     const prevRound = this.currentMatch?.roundId ?? 0;
     const prevWins = this.currentMatch?.totalWins ?? {};
@@ -519,22 +854,39 @@ export class RoomClient {
     const mapId = pickRandomMapId(this.lastMapId);
     this.lastMapId = mapId;
 
+    const teams: Record<string, TeamId> = {};
+    for (const p of snap.players) {
+      teams[p.id] = p.team;
+    }
+
+    const matchStartEpoch = now + COUNTDOWN_SECONDS * 1000;
+
     const nextMatch: SharedMatchState = {
+      gameMode,
       phase: 'countdown',
       roundId: prevRound + 1,
       mapId,
       hostId: this.selfId,
       countdownStartEpoch: now,
-      matchStartEpoch: now + COUNTDOWN_SECONDS * 1000,
+      matchStartEpoch,
       spawnOrder: snap.players.map((p) => p.id),
+      teams,
       tileDrops: {},
       powerUps: [],
       eliminatedIds: [],
       killCounts: {},
       totalWins: { ...prevWins },
       winnerId: null,
+      winningTeam: null,
       scoreboard: [],
       shrinkRingIndex: ARENA_RINGS,
+      skyballScore: { cyan: 0, orange: 0 },
+      skyballClockMsRemaining: SKYBALL_MATCH_DURATION_MS,
+      skyballClockAnchorEpoch: 0,
+      skyballOvertime: false,
+      skyballKickoffSeq: 0,
+      skyballKickoffEndEpoch: 0,
+      skyballGoalBanner: null,
     };
 
     this.currentMatch = nextMatch;
@@ -545,30 +897,7 @@ export class RoomClient {
   public returnRoomToLobby(): void {
     const snap = this.getSnapshot();
     if (!snap.connected || !snap.isHost || !this.matchState || !this.selfId) return;
-
-    const prevRound = this.currentMatch?.roundId ?? 0;
-    const prevWins = this.currentMatch?.totalWins ?? {};
-
-    const nextMatch: SharedMatchState = {
-      phase: 'lobby',
-      roundId: prevRound,
-      mapId: this.currentMatch?.mapId ?? DEFAULT_LOBBY_MAP_ID,
-      hostId: this.selfId,
-      countdownStartEpoch: 0,
-      matchStartEpoch: 0,
-      spawnOrder: [],
-      tileDrops: {},
-      powerUps: [],
-      eliminatedIds: [],
-      killCounts: {},
-      totalWins: { ...prevWins },
-      winnerId: null,
-      scoreboard: [],
-      shrinkRingIndex: ARENA_RINGS,
-    };
-
-    this.currentMatch = nextMatch;
-    void this.matchState.set(nextMatch);
+    this.publishLobbyModeState(this.selectedMode);
     this.emitStatus();
   }
 
@@ -581,15 +910,21 @@ export class RoomClient {
 
   public sendPose(pose: PosePacket): void {
     if (!this.poseAction || !this.room) return;
-    void this.poseAction.send(pose).catch(() => {
+    void this.poseAction.send(packPose(pose)).catch(() => {
       // Transient WebRTC send errors on peer disconnect can be safely ignored
     });
+  }
+
+  public sendBallSync(tuple: CompactBallTuple): void {
+    if (!this.ballAction || !this.room) return;
+    void this.ballAction.send(tuple).catch(() => {});
   }
 
   public sendEvent(evt: GameNetEvent): void {
     if (!this.eventAction || !this.room) return;
     if (
       evt.kind === 'impulse' ||
+      evt.kind === 'ball_kick' ||
       evt.kind === 'clock_ping' ||
       evt.kind === 'clock_pong'
     ) {
@@ -605,7 +940,7 @@ export class RoomClient {
     }
   }
 
-  private async teardownRoomOnly(): Promise<void> {
+  private async teardownRoomOnly(preserveMatch = false): Promise<void> {
     this.stopStatusPolling();
     this.stopClockSync();
 
@@ -619,11 +954,16 @@ export class RoomClient {
     this.profileState = null;
     this.matchState = null;
     this.poseAction = null;
+    this.ballAction = null;
     this.eventAction = null;
     this.selfId = null;
-    this.currentMatch = null;
+    if (!preserveMatch) {
+      this.currentMatch = null;
+      this.lastKnownHostId = null;
+    }
     this.lastSyncedHostId = null;
     this.clockSamples = [];
+    this.peerRttByUserId.clear();
 
     if (oldRoom) {
       try {
@@ -636,9 +976,10 @@ export class RoomClient {
 
   public async leave(clearUrl = true): Promise<void> {
     this.joinSeq++;
-    await this.teardownRoomOnly();
+    await this.teardownRoomOnly(false);
 
     this.status = 'idle';
+    this.reconnecting = false;
     this.roomCode = null;
     this.isCreator = false;
     this.lastError = null;
@@ -646,6 +987,8 @@ export class RoomClient {
     this.searchTimedOut = false;
     this.hasAutoRetried = false;
     this.peerFailures = 0;
+    this.localPingMs = null;
+    this.hostMigratedNotice = null;
     this.callbacks.onClockOffsetChange?.(0);
 
     if (clearUrl) {
@@ -653,6 +996,20 @@ export class RoomClient {
     }
 
     this.emitStatus();
+  }
+
+  public dispose(): void {
+    if (this.onlineListenerBound && typeof window !== 'undefined') {
+      window.removeEventListener('offline', this.handleWindowOffline);
+      window.removeEventListener('online', this.handleWindowOnline);
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+      this.onlineListenerBound = false;
+    }
+    if (this.hostNoticeTimer !== null) {
+      window.clearTimeout(this.hostNoticeTimer);
+      this.hostNoticeTimer = null;
+    }
+    void this.leave(false);
   }
 
   public getSnapshot(): RoomStatusSnapshot {
@@ -663,14 +1020,21 @@ export class RoomClient {
       return {
         status: 'idle',
         connected: false,
+        reconnecting: false,
         roomCode: null,
         selfId: null,
         hostId: null,
         isHost: false,
         isCreator: false,
+        selectedMode: this.selectedMode,
         players: [],
+        modeVotes: { skycrash: 0, skyball: 0 },
+        localVote: null,
         relaysConnected: relays.open,
         relaysTotal: relays.total,
+        pingMs: null,
+        connectionQuality: 'offline',
+        hostMigratedNotice: null,
         searchElapsedSec: 0,
         searchTimedOut: false,
         peerFailures: 0,
@@ -684,14 +1048,21 @@ export class RoomClient {
       return {
         status: this.status,
         connected: false,
+        reconnecting: this.reconnecting,
         roomCode: this.roomCode,
         selfId: this.selfId,
         hostId: null,
         isHost: false,
         isCreator: this.isCreator,
+        selectedMode: this.selectedMode,
         players: [],
+        modeVotes: { skycrash: 0, skyball: 0 },
+        localVote: null,
         relaysConnected: relays.open,
         relaysTotal: relays.total,
+        pingMs: null,
+        connectionQuality: 'offline',
+        hostMigratedNotice: this.hostMigratedNotice,
         searchElapsedSec: this.getSearchElapsedSec(),
         searchTimedOut: this.searchTimedOut,
         peerFailures: this.peerFailures,
@@ -710,7 +1081,8 @@ export class RoomClient {
       color: string;
       joinedAt: number;
       isCreator: boolean;
-      isHost: boolean;
+      preferredTeam?: TeamId | null;
+      modeVote?: { roundId: number; mode: GameMode } | null;
     }> = [];
 
     for (const uid of activeUserIds) {
@@ -722,6 +1094,8 @@ export class RoomClient {
               color: '#38bdf8',
               joinedAt: Date.now(),
               isCreator: false,
+              preferredTeam: null,
+              modeVote: null,
             };
       candidates.push({
         id: uid,
@@ -729,11 +1103,12 @@ export class RoomClient {
         color: prof.color,
         joinedAt: prof.joinedAt,
         isCreator: Boolean(prof.isCreator),
-        isHost: false,
+        preferredTeam: prof.preferredTeam ?? null,
+        modeVote: prof.modeVote ?? null,
       });
     }
 
-    // Clock-skew-proof host election: creator wins; if creator left, lowest lexicographical ID wins.
+    // Deterministic host election: creator wins while present; otherwise lowest lexicographical active ID wins.
     const sortedForHost = [...candidates].sort((a, b) => {
       if (a.isCreator !== b.isCreator) return a.isCreator ? -1 : 1;
       return a.id.localeCompare(b.id);
@@ -747,25 +1122,57 @@ export class RoomClient {
       return a.joinedAt - b.joinedAt || a.id.localeCompare(b.id);
     });
 
+    const balancedTeams = assignBalancedTeams(candidates);
+    const activeRoundId = this.currentMatch?.roundId ?? 0;
+    const modeVotes = { skycrash: 0, skyball: 0 };
+    let localVote: GameMode | null = null;
+
+    for (const c of candidates) {
+      if (c.modeVote && c.modeVote.roundId === activeRoundId) {
+        if (c.modeVote.mode === 'skyball') modeVotes.skyball++;
+        else modeVotes.skycrash++;
+        if (c.id === this.selfId) {
+          localVote = c.modeVote.mode;
+        }
+      }
+    }
+
     const players = candidates.map((p) => ({
       id: p.id,
       nickname: p.nickname,
       color: p.color,
       joinedAt: p.joinedAt,
       isHost: p.id === hostId,
+      team:
+        this.currentMatch &&
+        this.currentMatch.phase !== 'lobby' &&
+        this.currentMatch.teams?.[p.id]
+          ? this.currentMatch.teams[p.id]
+          : balancedTeams[p.id],
     }));
+
+    const isHost = hostId === this.selfId;
+    const pingMs = this.getEffectivePingMs(isHost);
+    const connectionQuality = computeConnectionQuality(pingMs, true, this.reconnecting, relays.open);
 
     return {
       status: 'connected',
       connected: true,
+      reconnecting: this.reconnecting,
       roomCode: this.roomCode,
       selfId: this.selfId,
       hostId,
-      isHost: hostId === this.selfId,
+      isHost,
       isCreator: this.isCreator,
+      selectedMode: this.currentMatch?.gameMode ?? this.selectedMode,
       players,
+      modeVotes,
+      localVote,
       relaysConnected: relays.open,
       relaysTotal: relays.total,
+      pingMs,
+      connectionQuality,
+      hostMigratedNotice: this.hostMigratedNotice,
       searchElapsedSec: 0,
       searchTimedOut: false,
       peerFailures: this.peerFailures,

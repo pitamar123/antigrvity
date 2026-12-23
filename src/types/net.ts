@@ -1,10 +1,22 @@
-import type { MapId, MatchPhase, PowerUpOrb, PowerUpType, ScoreRow } from './game';
+import type {
+  ConnectionQuality,
+  GameMode,
+  GoalBannerInfo,
+  MapId,
+  MatchPhase,
+  PowerUpOrb,
+  PowerUpType,
+  ScoreRow,
+  TeamId,
+} from './game';
 
 export interface UserProfilePayload {
   nickname: string;
   color: string;
   joinedAt: number;
   isCreator?: boolean;
+  preferredTeam?: TeamId | null;
+  modeVote?: { roundId: number; mode: GameMode } | null;
 }
 
 export interface TileScheduleEntry {
@@ -14,6 +26,7 @@ export interface TileScheduleEntry {
 }
 
 export interface SharedMatchState {
+  gameMode: GameMode;
   phase: MatchPhase;
   roundId: number;
   mapId: MapId;
@@ -21,14 +34,24 @@ export interface SharedMatchState {
   countdownStartEpoch: number;
   matchStartEpoch: number;
   spawnOrder: string[]; // ordered player IDs for deterministic spawn ring
+  teams: Record<string, TeamId>; // assigned teams for SKYBALL (preserved across host migration)
   tileDrops: Record<string, { warnAt: number; dropAt: number }>; // epoch ms
   powerUps: PowerUpOrb[];
   eliminatedIds: string[];
-  killCounts: Record<string, number>;
+  killCounts: Record<string, number>; // KOs in SKYCRASH, Goals in SKYBALL
   totalWins: Record<string, number>;
   winnerId: string | null;
+  winningTeam?: TeamId | null;
   scoreboard: ScoreRow[];
   shrinkRingIndex: number; // current outermost intact ring (7 down to 0)
+  // SKYBALL authoritative match state
+  skyballScore?: { cyan: number; orange: number };
+  skyballClockMsRemaining?: number; // remaining regulation time at last sync
+  skyballClockAnchorEpoch?: number; // epoch when clock last resumed (0 while paused)
+  skyballOvertime?: boolean;
+  skyballKickoffSeq?: number; // increments after every goal to reset craft positions
+  skyballKickoffEndEpoch?: number; // 3-2-1 post-goal kickoff freeze end
+  skyballGoalBanner?: GoalBannerInfo | null;
 }
 
 export interface PosePacket {
@@ -49,6 +72,90 @@ export interface PosePacket {
   anchor: boolean;
   alive: boolean;
   damage: number;
+}
+
+/**
+ * Compact quantized numeric tuple for low-bandwidth 20 Hz pose broadcasts:
+ * [t, x*100, y*100, z*100, vx*10, vy*10, vz*10, yaw*1000, pitch*100, roll*100, flagsBitmask, damage]
+ */
+export type CompactPoseTuple = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
+/**
+ * Compact quantized numeric tuple for 20 Hz SKYBALL ball broadcasts:
+ * [t, x*100, y*100, z*100, vx*10, vy*10, vz*10, spinX*10, spinZ*10, lastTeamCode (0=none,1=cyan,2=orange)]
+ */
+export type CompactBallTuple = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
+export function packPose(p: PosePacket): CompactPoseTuple {
+  const flags =
+    (p.boost ? 1 : 0) |
+    (p.superBoost ? 2 : 0) |
+    (p.shield ? 4 : 0) |
+    (p.heavyArmor ? 8 : 0) |
+    (p.anchor ? 16 : 0) |
+    (p.alive ? 32 : 0);
+  return [
+    Math.round(p.t),
+    Math.round(p.x * 100),
+    Math.round(p.y * 100),
+    Math.round(p.z * 100),
+    Math.round(p.vx * 10),
+    Math.round(p.vy * 10),
+    Math.round(p.vz * 10),
+    Math.round(p.yaw * 1000),
+    Math.round(p.pitch * 100),
+    Math.round(p.roll * 100),
+    flags,
+    Math.round(p.damage),
+  ];
+}
+
+export function unpackPose(raw: CompactPoseTuple | PosePacket): PosePacket {
+  if (!Array.isArray(raw)) return raw;
+  const flags = raw[10] | 0;
+  return {
+    t: raw[0],
+    x: raw[1] / 100,
+    y: raw[2] / 100,
+    z: raw[3] / 100,
+    vx: raw[4] / 10,
+    vy: raw[5] / 10,
+    vz: raw[6] / 10,
+    yaw: raw[7] / 1000,
+    pitch: raw[8] / 100,
+    roll: raw[9] / 100,
+    boost: Boolean(flags & 1),
+    superBoost: Boolean(flags & 2),
+    shield: Boolean(flags & 4),
+    heavyArmor: Boolean(flags & 8),
+    anchor: Boolean(flags & 16),
+    alive: Boolean(flags & 32),
+    damage: raw[11] ?? 0,
+  };
 }
 
 export type GameNetEvent =
@@ -88,10 +195,28 @@ export type GameNetEvent =
       killerId: string | null;
     }
   | {
+      kind: 'ball_kick';
+      targetId: string; // hostId
+      strikerId: string;
+      strikerTeam: TeamId;
+      ix: number;
+      iy: number;
+      iz: number;
+      powerShot: boolean;
+    }
+  | {
+      kind: 'goal_fx';
+      scoringTeam: TeamId;
+      x: number;
+      y: number;
+      z: number;
+    }
+  | {
       kind: 'clock_ping';
       targetId: string;
       seq: number;
       clientSentMs: number;
+      reportedRttMs?: number;
     }
   | {
       kind: 'clock_pong';
@@ -106,20 +231,28 @@ export type RoomConnectionStatus = 'idle' | 'connecting' | 'searching' | 'connec
 export interface RoomStatusSnapshot {
   status: RoomConnectionStatus;
   connected: boolean;
+  reconnecting: boolean;
   roomCode: string | null;
   selfId: string | null;
   hostId: string | null;
   isHost: boolean;
   isCreator: boolean;
+  selectedMode: GameMode;
   players: Array<{
     id: string;
     nickname: string;
     color: string;
     joinedAt: number;
     isHost: boolean;
+    team: TeamId;
   }>;
+  modeVotes: { skycrash: number; skyball: number };
+  localVote: GameMode | null;
   relaysConnected: number;
   relaysTotal: number;
+  pingMs: number | null;
+  connectionQuality: ConnectionQuality;
+  hostMigratedNotice: string | null;
   searchElapsedSec: number;
   searchTimedOut: boolean;
   peerFailures: number;

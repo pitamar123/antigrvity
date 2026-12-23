@@ -61,7 +61,7 @@ export interface BuiltIceConfig {
 export async function buildIceConfig(): Promise<BuiltIceConfig> {
   const rtcConfig: RTCConfiguration = {
     iceServers: STUN_SERVERS,
-    iceCandidatePoolSize: 4,
+    iceCandidatePoolSize: 6,
   };
 
   const turnConfig: TurnServerConfig[] = [];

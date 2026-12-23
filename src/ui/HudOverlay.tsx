@@ -8,23 +8,32 @@ import {
   Flame,
   Gauge,
   Globe,
+  Loader2,
   LogOut,
   Magnet,
   Shield,
   ShieldPlus,
+  Trophy,
   Users,
   Volume2,
   VolumeX,
   Waves,
   Zap,
 } from 'lucide-react';
-import { POWERUP_META } from '../game/constants';
+import { POWERUP_META, TEAM_COLORS } from '../game/constants';
 import { getDamageColor } from '../game/craft';
-import type { HudSnapshot, PowerUpType, QualityTier } from '../types/game';
+import type { ConnectionQuality, HudSnapshot, PowerUpType, QualityTier } from '../types/game';
+import { ConnectionBadge } from './ConnectionBadge';
 
 interface HudOverlayProps {
   hud: HudSnapshot;
   modeLabel: string;
+  isMultiplayer: boolean;
+  isHost: boolean;
+  pingMs: number | null;
+  connectionQuality: ConnectionQuality;
+  reconnecting: boolean;
+  hostMigratedNotice: string | null;
   muted: boolean;
   touch: boolean;
   quality: QualityTier;
@@ -52,9 +61,22 @@ const QUALITY_SHORT: Record<QualityTier, string> = {
   high: 'HIGH',
 };
 
+function formatClock(totalSeconds: number): string {
+  const sec = Math.max(0, Math.floor(totalSeconds));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
 export const HudOverlay: React.FC<HudOverlayProps> = ({
   hud,
   modeLabel,
+  isMultiplayer,
+  isHost,
+  pingMs,
+  connectionQuality,
+  reconnecting,
+  hostMigratedNotice,
   muted,
   touch,
   quality,
@@ -67,9 +89,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onSpectatorOverview,
   onExitMatch,
 }) => {
+  const isSkyball = hud.gameMode === 'skyball';
   const heldMeta = hud.heldPowerUp ? POWERUP_META[hud.heldPowerUp] : null;
   const dmgColor = getDamageColor(hud.damage);
-  const dangerDamage = hud.damage >= 100;
+  const dangerDamage = !isSkyball && hud.damage >= 100;
   const fpsColor =
     hud.fps >= 50 ? 'text-emerald-300' : hud.fps >= 30 ? 'text-amber-300' : 'text-rose-300';
   const hasAnyActiveBuff =
@@ -82,21 +105,30 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     <div className="safe-pad pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
       {/* Top Bar */}
       <div className="flex items-start justify-between gap-2 sm:gap-4">
-        {/* Top-Left: Alive Count, Map + Phase Badge, Mobile Damage %, & Optional FPS */}
+        {/* Top-Left: Alive Count / Map + Phase Badge / Mobile Damage % / Optional FPS */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#111622]/76 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
-            <Users className="h-4 w-4 text-cyan-300" />
-            <div className="font-display text-sm font-bold text-white">
-              {hud.aliveCount}
-              <span className="text-white/45"> / {hud.totalCount}</span>
+          {!isSkyball ? (
+            <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#111622]/76 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
+              <Users className="h-4 w-4 text-cyan-300" />
+              <div className="font-display text-sm font-bold text-white">
+                {hud.aliveCount}
+                <span className="text-white/45"> / {hud.totalCount}</span>
+              </div>
+              <span className="hidden text-[11px] font-semibold tracking-wider text-white/60 uppercase sm:inline">
+                Alive
+              </span>
             </div>
-            <span className="hidden text-[11px] font-semibold tracking-wider text-white/60 uppercase sm:inline">
-              Alive
-            </span>
-          </div>
+          ) : (
+            <div className="flex items-center gap-2 rounded-xl border border-cyan-300/30 bg-[#111622]/78 px-3 py-2 backdrop-blur-md">
+              <Trophy className="h-4 w-4 text-cyan-300" />
+              <span className="font-display text-xs font-extrabold tracking-wider text-white uppercase">
+                SKYBALL
+              </span>
+            </div>
+          )}
 
-          {/* Mobile Smash Damage % Pill */}
-          {touch && hud.localAlive && (
+          {/* Mobile Smash Damage % Pill (SKYCRASH only) */}
+          {!isSkyball && touch && hud.localAlive && (
             <div
               className={`flex items-baseline gap-1 rounded-xl border bg-[#111622]/82 px-3 py-1.5 backdrop-blur-md ${
                 dangerDamage
@@ -121,14 +153,18 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               }}
             />
             <span className="font-bold tracking-wide text-white">{hud.mapName}</span>
-            <span className="text-white/30">·</span>
-            <span
-              className={`font-semibold tracking-wider uppercase ${
-                hud.shrinkPhaseLabel === 'Sudden Death!' ? 'text-rose-300' : 'text-amber-200/90'
-              }`}
-            >
-              {hud.shrinkPhaseLabel}
-            </span>
+            {!isSkyball && (
+              <>
+                <span className="text-white/30">·</span>
+                <span
+                  className={`font-semibold tracking-wider uppercase ${
+                    hud.shrinkPhaseLabel === 'Sudden Death!' ? 'text-rose-300' : 'text-amber-200/90'
+                  }`}
+                >
+                  {hud.shrinkPhaseLabel}
+                </span>
+              </>
+            )}
             <span className="hidden text-white/30 lg:inline">·</span>
             <span className="hidden text-[11px] font-medium text-white/55 lg:inline">{modeLabel}</span>
           </div>
@@ -142,9 +178,18 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           )}
         </div>
 
-        {/* Top-Right: Quality / FPS / Audio / Exit Controls + Kill Feed */}
+        {/* Top-Right: Live Ping / Quality / FPS / Audio / Exit Controls + Kill Feed */}
         <div className="flex flex-col items-end gap-2">
           <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+            {isMultiplayer && (
+              <ConnectionBadge
+                pingMs={pingMs}
+                quality={connectionQuality}
+                reconnecting={reconnecting}
+                isHost={isHost}
+                compact
+              />
+            )}
             <button
               type="button"
               onClick={onCycleQuality}
@@ -185,43 +230,135 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </button>
           </div>
 
-          {/* Kill / Elimination Feed */}
-          <div className="mt-6 flex flex-col items-end gap-1 sm:mt-0 sm:gap-1.5">
-            {hud.killFeed.map((evt) => (
-              <div
-                key={evt.id}
-                className="animate-slide-in flex max-w-[58vw] items-center gap-1.5 rounded-lg border border-white/10 bg-[#111622]/75 px-2.5 py-1 text-[11px] backdrop-blur-md sm:px-3 sm:py-1.5 sm:text-xs"
-              >
-                {evt.killerName ? (
-                  <>
-                    <span className="font-bold" style={{ color: evt.killerColor ?? '#fff' }}>
-                      {evt.killerName}
-                    </span>
-                    <span className="text-white/55">blasted</span>
-                    <span className="font-bold" style={{ color: evt.victimColor }}>
-                      {evt.victimName}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="font-bold" style={{ color: evt.victimColor }}>
-                      {evt.victimName}
-                    </span>
-                    <span className="text-white/55">dropped into the abyss</span>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
+          {/* Kill / Elimination Feed (SKYCRASH) */}
+          {!isSkyball && (
+            <div className="mt-6 flex flex-col items-end gap-1 sm:mt-0 sm:gap-1.5">
+              {hud.killFeed.map((evt) => (
+                <div
+                  key={evt.id}
+                  className="animate-slide-in flex max-w-[58vw] items-center gap-1.5 rounded-lg border border-white/10 bg-[#111622]/75 px-2.5 py-1 text-[11px] backdrop-blur-md sm:px-3 sm:py-1.5 sm:text-xs"
+                >
+                  {evt.killerName ? (
+                    <>
+                      <span className="font-bold" style={{ color: evt.killerColor ?? '#fff' }}>
+                        {evt.killerName}
+                      </span>
+                      <span className="text-white/55">blasted</span>
+                      <span className="font-bold" style={{ color: evt.victimColor }}>
+                        {evt.victimName}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-bold" style={{ color: evt.victimColor }}>
+                        {evt.victimName}
+                      </span>
+                      <span className="text-white/55">dropped into the abyss</span>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Top-Center Shrink Warning Banner */}
-      {hud.shrinkWarningText && hud.phase === 'playing' && (
+      {/* Top-Center Broadcast Scoreboard (SKYBALL) */}
+      {isSkyball && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 sm:top-4">
+          <div className="flex items-center overflow-hidden rounded-2xl border border-white/18 bg-[#0c111e]/86 shadow-[0_12px_36px_rgba(0,0,0,0.6)] backdrop-blur-xl">
+            {/* Team Cyan Score */}
+            <div className="flex items-center gap-2 border-r border-white/10 bg-cyan-500/20 px-3.5 py-1.5 sm:px-5 sm:py-2">
+              <span className="hidden text-[11px] font-extrabold tracking-widest text-cyan-200 uppercase sm:inline">
+                CYAN
+              </span>
+              <span className="font-display text-xl font-black text-cyan-200 sm:text-2xl">
+                {hud.skyballScoreCyan}
+              </span>
+            </div>
+
+            {/* Match Timer / Overtime */}
+            <div className="px-3.5 py-1.5 text-center sm:px-5 sm:py-2">
+              {hud.skyballOvertime ? (
+                <div className="animate-pulse font-display text-xs font-black tracking-widest text-amber-300 uppercase sm:text-sm">
+                  OVERTIME
+                </div>
+              ) : (
+                <div
+                  className={`font-display text-base font-black tracking-wider sm:text-lg ${
+                    hud.skyballTimeRemaining <= 15 ? 'animate-pulse text-rose-300' : 'text-white'
+                  }`}
+                >
+                  {formatClock(hud.skyballTimeRemaining)}
+                </div>
+              )}
+            </div>
+
+            {/* Team Orange Score */}
+            <div className="flex items-center gap-2 border-l border-white/10 bg-orange-500/20 px-3.5 py-1.5 sm:px-5 sm:py-2">
+              <span className="font-display text-xl font-black text-orange-200 sm:text-2xl">
+                {hud.skyballScoreOrange}
+              </span>
+              <span className="hidden text-[11px] font-extrabold tracking-widest text-orange-200 uppercase sm:inline">
+                ORANGE
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reconnecting / Host Migration Notices */}
+      {(reconnecting || hostMigratedNotice) && (
+        <div className="fixed top-[4.6rem] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 sm:top-16">
+          {reconnecting && (
+            <div className="flex items-center gap-2 rounded-full border border-amber-400/70 bg-[#1a1207]/90 px-4 py-1.5 text-xs font-bold tracking-wider text-amber-200 shadow-lg backdrop-blur-md">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+              Reconnecting to room…
+            </div>
+          )}
+          {hostMigratedNotice && (
+            <div className="rounded-full border border-cyan-400/60 bg-[#0d1828]/88 px-4 py-1 text-xs font-bold text-cyan-100 shadow-lg backdrop-blur-md">
+              {hostMigratedNotice}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Top-Center Shrink Warning Banner (SKYCRASH) */}
+      {!isSkyball && hud.shrinkWarningText && hud.phase === 'playing' && (
         <div className="fixed top-[4.25rem] left-1/2 -translate-x-1/2 sm:top-6">
           <div className="flex animate-pulse items-center gap-2 rounded-full border border-amber-400/80 bg-[#1a0b0f]/88 px-3.5 py-1 text-[11px] font-extrabold whitespace-nowrap tracking-widest text-amber-200 uppercase shadow-[0_6px_24px_rgba(0,0,0,0.65)] backdrop-blur-md sm:px-4 sm:py-1.5 sm:text-xs">
             <AlertTriangle className="h-3.5 w-3.5 text-amber-400 sm:h-4 sm:w-4" />
             {hud.shrinkWarningText}
+          </div>
+        </div>
+      )}
+
+      {/* Center Dramatic GOAL! Celebration Banner (SKYBALL) */}
+      {isSkyball && hud.goalBanner && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center px-4">
+          <div
+            className="animate-countdown-pop flex flex-col items-center rounded-3xl border bg-[#0d1220]/86 px-8 py-5 text-center shadow-[0_20px_60px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+            style={{
+              borderColor: `${hud.goalBanner.scorerColor}99`,
+              boxShadow: `0 0 48px ${hud.goalBanner.scorerColor}55`,
+            }}
+          >
+            <div
+              className="font-display text-5xl font-black tracking-widest sm:text-7xl"
+              style={{
+                color: hud.goalBanner.scorerColor,
+                textShadow: `0 0 36px ${hud.goalBanner.scorerColor}cc`,
+              }}
+            >
+              GOAL!
+            </div>
+            <div className="mt-1 text-sm font-extrabold tracking-[0.22em] text-white uppercase sm:text-base">
+              {TEAM_COLORS[hud.goalBanner.scoringTeam].name} Scores
+            </div>
+            <div className="mt-1 text-xs font-semibold text-white/75">
+              Scored by <span className="text-white">{hud.goalBanner.scorerName}</span>
+            </div>
           </div>
         </div>
       )}
@@ -235,7 +372,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           }`}
         >
           <span className="font-mono text-white">WASD</span> Steer &nbsp;·&nbsp;{' '}
-          <span className="font-mono text-cyan-200">SPACE</span> Boost / Edge Dash &nbsp;·&nbsp;{' '}
+          <span className="font-mono text-cyan-200">SPACE</span>{' '}
+          {isSkyball ? 'Power Shot Boost' : 'Boost / Edge Dash'} &nbsp;·&nbsp;{' '}
           <span className="font-mono text-amber-200">SHIFT / E</span> Power-Up
         </div>
 
@@ -284,26 +422,47 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   touch ? 'hidden' : 'flex'
                 }`}
               >
-                {/* Smash-Style Knockback Damage % Readout */}
-                <div
-                  className={`flex h-12 min-w-[82px] shrink-0 flex-col items-center justify-center rounded-xl border px-2.5 ${
-                    dangerDamage
-                      ? 'animate-pulse border-rose-400/70 bg-rose-500/20 shadow-[0_0_18px_rgba(255,51,85,0.4)]'
-                      : 'border-white/12 bg-white/5'
-                  }`}
-                >
+                {/* Left Badge: Smash Damage % (SKYCRASH) OR Team Badge (SKYBALL) */}
+                {isSkyball ? (
                   <div
-                    className="font-display text-2xl leading-none font-black tracking-tight"
-                    style={{ color: dmgColor }}
+                    className={`flex h-12 min-w-[88px] shrink-0 flex-col items-center justify-center rounded-xl border px-2.5 ${
+                      hud.localTeam === 'orange'
+                        ? 'border-orange-400/60 bg-orange-500/20'
+                        : 'border-cyan-400/60 bg-cyan-500/20'
+                    }`}
                   >
-                    {hud.damage}%
+                    <div
+                      className={`font-display text-sm leading-none font-black tracking-wider uppercase ${
+                        hud.localTeam === 'orange' ? 'text-orange-200' : 'text-cyan-200'
+                      }`}
+                    >
+                      {hud.localTeam === 'orange' ? 'ORANGE' : 'CYAN'}
+                    </div>
+                    <div className="mt-1 text-[9px] font-bold tracking-widest text-white/60 uppercase">
+                      Your Team
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-[9px] font-bold tracking-widest text-white/55 uppercase">
-                    Knockback
+                ) : (
+                  <div
+                    className={`flex h-12 min-w-[82px] shrink-0 flex-col items-center justify-center rounded-xl border px-2.5 ${
+                      dangerDamage
+                        ? 'animate-pulse border-rose-400/70 bg-rose-500/20 shadow-[0_0_18px_rgba(255,51,85,0.4)]'
+                        : 'border-white/12 bg-white/5'
+                    }`}
+                  >
+                    <div
+                      className="font-display text-2xl leading-none font-black tracking-tight"
+                      style={{ color: dmgColor }}
+                    >
+                      {hud.damage}%
+                    </div>
+                    <div className="mt-0.5 text-[9px] font-bold tracking-widest text-white/55 uppercase">
+                      Knockback
+                    </div>
                   </div>
-                </div>
+                )}
 
-                {/* Boost Stamina + Edge-Recovery Dash Bar */}
+                {/* Boost Stamina Bar */}
                 <div className="flex-1">
                   <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold tracking-wider uppercase">
                     <span className="inline-flex items-center gap-1 text-cyan-200">
@@ -311,19 +470,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                       Boost
                     </span>
                     <div className="flex items-center gap-2">
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider ${
-                          hud.recoveryReady
-                            ? 'bg-cyan-400/20 text-cyan-200'
-                            : 'bg-white/8 text-white/45'
-                        }`}
-                      >
-                        {hud.recoveryReady
-                          ? 'DASH READY'
-                          : hud.recoveryCooldownRemaining > 0
-                            ? `DASH ${hud.recoveryCooldownRemaining.toFixed(1)}s`
-                            : 'LOW FUEL'}
-                      </span>
+                      {!isSkyball ? (
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider ${
+                            hud.recoveryReady
+                              ? 'bg-cyan-400/20 text-cyan-200'
+                              : 'bg-white/8 text-white/45'
+                          }`}
+                        >
+                          {hud.recoveryReady
+                            ? 'DASH READY'
+                            : hud.recoveryCooldownRemaining > 0
+                              ? `DASH ${hud.recoveryCooldownRemaining.toFixed(1)}s`
+                              : 'LOW FUEL'}
+                        </span>
+                      ) : (
+                        <span className="rounded bg-cyan-400/18 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-cyan-200">
+                          POWER SHOT
+                        </span>
+                      )}
                       <span className="font-mono text-white/75">{Math.round(hud.stamina)}%</span>
                     </div>
                   </div>
@@ -376,13 +541,23 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </div>
             </>
           ) : (
-            /* Enhanced Eliminated Spectator Banner */
-            <div className="pointer-events-auto flex w-full flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-rose-400/35 bg-[#111622]/85 px-4 py-3 backdrop-blur-xl">
+            /* Enhanced Spectator Banner (Eliminated OR Late Joiner!) */
+            <div
+              className={`pointer-events-auto flex w-full flex-wrap items-center justify-between gap-2.5 rounded-2xl border bg-[#111622]/85 px-4 py-3 backdrop-blur-xl ${
+                hud.isLateJoiner ? 'border-cyan-400/40' : 'border-rose-400/35'
+              }`}
+            >
               <div className="flex items-center gap-2.5">
                 <Eye className="h-4 w-4 shrink-0 text-cyan-300" />
                 <div>
-                  <div className="text-[11px] font-extrabold tracking-wider text-rose-300 uppercase">
-                    Eliminated — Spectating ({hud.aliveCount} left)
+                  <div
+                    className={`text-[11px] font-extrabold tracking-wider uppercase ${
+                      hud.isLateJoiner ? 'text-cyan-200' : 'text-rose-300'
+                    }`}
+                  >
+                    {hud.isLateJoiner
+                      ? 'Match In Progress — Spectating (Joining Next Round)'
+                      : `Eliminated — Spectating (${hud.aliveCount} left)`}
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 text-xs text-white/80">
                     {hud.spectatingName ? (
@@ -395,15 +570,17 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                           }}
                         />
                         <span className="font-bold text-white">{hud.spectatingName}</span>
-                        <span
-                          className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[11px] font-extrabold"
-                          style={{ color: getDamageColor(hud.spectatingDamage) }}
-                        >
-                          {hud.spectatingDamage}%
-                        </span>
+                        {!isSkyball && (
+                          <span
+                            className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[11px] font-extrabold"
+                            style={{ color: getDamageColor(hud.spectatingDamage) }}
+                          >
+                            {hud.spectatingDamage}%
+                          </span>
+                        )}
                       </>
                     ) : (
-                      <span className="font-semibold text-cyan-100">Overhead Arena Overview</span>
+                      <span className="font-semibold text-cyan-100">Overhead Stadium Overview</span>
                     )}
                   </div>
                 </div>
@@ -420,7 +597,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 <button
                   type="button"
                   onClick={onSpectatorOverview}
-                  title="Overhead Arena View"
+                  title="Overhead View"
                   className={`flex h-9 items-center gap-1 rounded-lg border px-2.5 text-xs font-bold transition active:scale-95 ${
                     hud.spectatingName === null
                       ? 'border-amber-300/60 bg-amber-400/25 text-amber-100'
