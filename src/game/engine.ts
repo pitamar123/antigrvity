@@ -24,6 +24,7 @@ import type {
   QualityTier,
   ScoreRow,
   SkyballDurationMin,
+  SkycrashMatchScaling,
   TeamId,
 } from '../types/game';
 import type { CompactBallTuple, GameNetEvent, PosePacket, SharedMatchState } from '../types/net';
@@ -34,26 +35,21 @@ import { BotBrain } from './bots';
 import {
   ANCHOR_DURATION_MS,
   ARENA_EVENT_DURATION_MS,
-  ARENA_EVENT_INITIAL_DELAY_MS,
-  ARENA_EVENT_INTERVAL_MS,
   ARENA_RINGS,
   BOT_ROSTER,
+  computeSkycrashScaling,
   COUNTDOWN_SECONDS,
   CRAFT_HOVER_HEIGHT,
   HEAVY_ARMOR_DURATION_MS,
   HIT_ATTRIBUTION_WINDOW_MS,
-  MAX_ACTIVE_POWERUPS,
   POSE_BROADCAST_INTERVAL_MS,
   POWERUP_META,
   POWERUP_PICKUP_RADIUS,
-  POWERUP_SPAWN_INTERVAL_MS,
   REPAIR_DAMAGE_REDUCTION,
   SHIELD_DURATION_MS,
   SHOCKWAVE_DAMAGE,
   SHOCKWAVE_FORCE,
   SHOCKWAVE_RADIUS,
-  SHRINK_INITIAL_DELAY_MS,
-  SHRINK_INTERVAL_MS,
   SKYBALL_GOAL_CELEBRATION_MS,
   SKYBALL_HALF_L,
   SKYBALL_KICKOFF_SECONDS,
@@ -62,7 +58,6 @@ import {
   SKYBALL_POWERUP_INTERVAL_MS,
   SUPER_BOOST_DURATION_MS,
   TEAM_COLORS,
-  TILE_WARNING_DURATION_MS,
 } from './constants';
 import { HoverCraftRig } from './craft';
 import { ARENA_EVENT_META, ArenaEventManager } from './events';
@@ -210,7 +205,8 @@ export class SkycrashEngine {
   private lastPowerStrikeTouchId: string | null = null;
   private lastPowerStrikeTouchAt = 0;
 
-  // Match timing, arena events, juice & scoring
+  // Match timing, dynamic player-count scaling, arena events, juice & scoring
+  private skycrashScaling: SkycrashMatchScaling = computeSkycrashScaling(8);
   private currentRoundId = -1;
   private matchStartEpoch = 0;
   private lastCountdownBeep = -1;
@@ -494,11 +490,12 @@ export class SkycrashEngine {
     this.phase = 'lobby';
     this.currentRoundId = -1;
     this.sharedMatchState = null;
+    this.skycrashScaling = computeSkycrashScaling(8);
     this.input.setEnabled(false);
     this.audio.setBoostActive(false);
     this.clearMatchActors();
     this.applyMap(DEFAULT_LOBBY_MAP_ID);
-    this.arena.reset();
+    this.arena.reset(ARENA_RINGS);
     this.arenaEvents.clear();
     this.applyArenaVisibility();
     this.previewRig.root.visible = true;
@@ -520,11 +517,15 @@ export class SkycrashEngine {
     this.previewRig.root.visible = false;
     this.clearMatchActors();
 
+    // Dynamic player-count scaling for SKYCRASH (2P tight duel -> 10P epic grand arena!)
+    const totalParticipants = 1 + Math.max(1, Math.min(9, botCount));
+    this.skycrashScaling = computeSkycrashScaling(totalParticipants);
+
     // Pick a fresh random map (no back-to-back repeats; honors ?map=<id> for testing)
     const nextMap = pickRandomMapId(this.lastMatchMapId);
     this.lastMatchMapId = nextMap;
     this.applyMap(nextMap);
-    this.arena.reset();
+    this.arena.reset(this.skycrashScaling.arenaRings);
     this.arenaEvents.clear();
     this.applyArenaVisibility();
 
@@ -591,11 +592,11 @@ export class SkycrashEngine {
     this.phase = 'countdown';
     this.matchStartEpoch = now + COUNTDOWN_SECONDS * 1000;
     this.lastCountdownBeep = -1;
-    this.currentShrinkRing = ARENA_RINGS;
-    this.nextShrinkAtEpoch = this.matchStartEpoch + SHRINK_INITIAL_DELAY_MS;
+    this.currentShrinkRing = this.skycrashScaling.arenaRings;
+    this.nextShrinkAtEpoch = this.matchStartEpoch + this.skycrashScaling.shrinkInitialDelayMs;
     this.nextPowerUpAtEpoch =
-      this.matchStartEpoch + (gameMode === 'skyball' ? 3500 : 2200);
-    this.nextArenaEventAtEpoch = this.matchStartEpoch + ARENA_EVENT_INITIAL_DELAY_MS;
+      this.matchStartEpoch + (gameMode === 'skyball' ? 3500 : Math.min(2800, this.skycrashScaling.powerUpIntervalMs * 0.6));
+    this.nextArenaEventAtEpoch = this.matchStartEpoch + this.skycrashScaling.arenaEventInitialDelayMs;
     this.lastArenaEventType = null;
     this.shrinkWarningText = null;
     this.actionCallout = null;
@@ -664,9 +665,12 @@ export class SkycrashEngine {
     if (matchState.roundId !== this.currentRoundId) {
       this.currentRoundId = matchState.roundId;
       this.clearMatchActors();
+      // Adopt host-computed dynamic player-count scaling parameters!
+      this.skycrashScaling =
+        matchState.skycrashScaling ?? computeSkycrashScaling(matchState.spawnOrder.length);
       this.applyMap(matchState.mapId ?? DEFAULT_LOBBY_MAP_ID);
       this.lastMatchMapId = this.activeMapId;
-      this.arena.reset();
+      this.arena.reset(this.skycrashScaling.arenaRings);
       this.arenaEvents.clear();
       this.applyArenaVisibility();
       this.interpolator.clear();
@@ -681,15 +685,18 @@ export class SkycrashEngine {
       this.currentShrinkRing = matchState.shrinkRingIndex;
       this.nextShrinkAtEpoch = Math.max(
         nowEpoch + 3500,
-        matchState.matchStartEpoch + SHRINK_INITIAL_DELAY_MS
+        matchState.matchStartEpoch + this.skycrashScaling.shrinkInitialDelayMs
       );
       this.nextPowerUpAtEpoch = Math.max(
         nowEpoch + 2200,
-        matchState.matchStartEpoch + (this.activeGameMode === 'skyball' ? 3500 : 2200)
+        matchState.matchStartEpoch +
+          (this.activeGameMode === 'skyball'
+            ? 3500
+            : Math.min(2800, this.skycrashScaling.powerUpIntervalMs * 0.6))
       );
       this.nextArenaEventAtEpoch = Math.max(
         nowEpoch + 5000,
-        matchState.matchStartEpoch + ARENA_EVENT_INITIAL_DELAY_MS
+        matchState.matchStartEpoch + this.skycrashScaling.arenaEventInitialDelayMs
       );
       this.lastArenaEventType = null;
       this.shrinkWarningText = null;
@@ -730,7 +737,7 @@ export class SkycrashEngine {
     } else {
       // Seamless Host Migration mid-round: resume host director timers without resetting actors!
       if (!wasHost && isHost && matchState.phase === 'playing') {
-        this.nextShrinkAtEpoch = nowEpoch + Math.min(SHRINK_INTERVAL_MS, 5000);
+        this.nextShrinkAtEpoch = nowEpoch + Math.min(this.skycrashScaling.shrinkIntervalMs, 5000);
         this.nextPowerUpAtEpoch = nowEpoch + 2500;
         this.nextArenaEventAtEpoch = nowEpoch + 6500;
       }
@@ -831,6 +838,8 @@ export class SkycrashEngine {
         if (local && local.alive) {
           const mag = Math.hypot(event.ix, event.iz);
           if (mag > 0.01) {
+            const kbM = this.activeGameMode === 'skycrash' ? this.skycrashScaling.knockbackMult : 1.0;
+            const dmgM = this.activeGameMode === 'skycrash' ? this.skycrashScaling.damageMult : 1.0;
             const hit = applySmashHit(
               local,
               event.ix,
@@ -838,7 +847,10 @@ export class SkycrashEngine {
               mag,
               event.damage ?? 10,
               event.fromId,
-              nowPerf
+              nowPerf,
+              0,
+              kbM,
+              dmgM
             );
             const attackerColor = this.profiles.get(event.fromId)?.color ?? '#ffffff';
             const localColor = this.profiles.get(this.localPlayerId)?.color ?? '#00f5ff';
@@ -1321,7 +1333,13 @@ export class SkycrashEngine {
           for (let j = i + 1; j < allCrafts.length; j++) {
             const a = allCrafts[i];
             const b = allCrafts[j];
-            const col = resolveSoloPairCollision(a, b, nowPerf);
+            const col = resolveSoloPairCollision(
+              a,
+              b,
+              nowPerf,
+              this.skycrashScaling.knockbackMult,
+              this.skycrashScaling.damageMult
+            );
             if (col.occurred) {
               const colorA = col.shieldClang ? '#00ffa6' : (this.profiles.get(a.id)?.color ?? '#00f5ff');
               const colorB = this.profiles.get(b.id)?.color ?? '#ff6b35';
@@ -1391,7 +1409,13 @@ export class SkycrashEngine {
           const lastHit = this.lastLocalRemoteHitAt.get(otherId) ?? 0;
           if (nowPerf - lastHit <= 120) continue;
 
-          const col = resolveCollisionOnVictim(localCraft, other, nowPerf);
+          const col = resolveCollisionOnVictim(
+            localCraft,
+            other,
+            nowPerf,
+            this.skycrashScaling.knockbackMult,
+            this.skycrashScaling.damageMult
+          );
           if (col.occurred) {
             this.lastLocalRemoteHitAt.set(otherId, nowPerf);
             const shieldEvent = col.blockedByShield || col.reflectedByAttackerShield;
@@ -1467,6 +1491,8 @@ export class SkycrashEngine {
     const falloff = 1 - (dist / radius) * 0.45;
     const baseForce = SHOCKWAVE_FORCE * falloff;
     const rawDamage = Math.round(SHOCKWAVE_DAMAGE * (0.65 + 0.35 * falloff));
+    const kbM = this.activeGameMode === 'skycrash' ? this.skycrashScaling.knockbackMult : 1.0;
+    const dmgM = this.activeGameMode === 'skycrash' ? this.skycrashScaling.damageMult : 1.0;
     const hit = applySmashHit(
       target,
       dx / dist,
@@ -1475,7 +1501,9 @@ export class SkycrashEngine {
       rawDamage,
       fromId,
       nowPerf,
-      5.5 * falloff
+      5.5 * falloff,
+      kbM,
+      dmgM
     );
 
     if (hit.blocked) {
@@ -1905,15 +1933,17 @@ export class SkycrashEngine {
         });
       }
     } else {
-      // Pick 4 well-spaced intact tiles on mid-rings
+      // Pick 3..4 well-spaced intact tiles on mid-rings (adapts spacing cleanly for 6-ring duels vs 11-ring grand arenas)
+      const spotTarget = this.skycrashScaling.arenaRings <= 7 ? 3 : 4;
+      const minSpacing = this.skycrashScaling.arenaRings <= 7 ? 9.5 : 13.0;
       const maxRing = Math.max(2, this.currentShrinkRing - 2);
       const minRing = Math.max(2, Math.floor(maxRing * 0.45));
       const candidates = intact
         .filter((t) => t.ring >= minRing && t.ring <= maxRing)
         .sort(() => Math.random() - 0.5);
       for (const t of candidates) {
-        if (spots.length >= 4) break;
-        const farEnough = spots.every((s) => Math.hypot(s.x - t.x, s.z - t.z) >= 13);
+        if (spots.length >= spotTarget) break;
+        const farEnough = spots.every((s) => Math.hypot(s.x - t.x, s.z - t.z) >= minSpacing);
         if (farEnough) {
           spots.push({ x: Number(t.x.toFixed(1)), z: Number(t.z.toFixed(1)) });
         }
@@ -1934,11 +1964,13 @@ export class SkycrashEngine {
   }
 
   private updateSoloDirector(nowEpoch: number): void {
-    // Shrink outermost remaining ring (4-stage collapse: intact -> cracked -> shaking -> falling -> gone)
+    const sc = this.skycrashScaling;
+
+    // Shrink outermost remaining ring (4-stage collapse scaled to participant count!)
     if (this.currentShrinkRing >= 1 && nowEpoch >= this.nextShrinkAtEpoch) {
       const ringToDrop = this.currentShrinkRing;
       this.currentShrinkRing -= 1;
-      this.nextShrinkAtEpoch = nowEpoch + SHRINK_INTERVAL_MS;
+      this.nextShrinkAtEpoch = nowEpoch + sc.shrinkIntervalMs;
 
       const ringList = this.arena.ringTiles.get(ringToDrop) ?? [];
       const schedule: Record<string, { warnAt: number; dropAt: number }> = {};
@@ -1947,7 +1979,7 @@ export class SkycrashEngine {
         const warnAt = nowEpoch + stagger;
         schedule[tile.key] = {
           warnAt,
-          dropAt: warnAt + TILE_WARNING_DURATION_MS,
+          dropAt: warnAt + sc.tileWarningDurationMs,
         };
       });
       this.arena.applyDropSchedule(schedule);
@@ -1955,13 +1987,13 @@ export class SkycrashEngine {
         ringToDrop === 1 ? 'FINAL RING — SUDDEN DEATH!' : `RING ${ringToDrop} CRACKING!`;
     }
 
-    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - SHRINK_INTERVAL_MS + 5200) {
+    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - sc.shrinkIntervalMs + 5200) {
       this.shrinkWarningText = null;
     }
 
     // Tactical mid-round Arena Events!
     if (nowEpoch >= this.nextArenaEventAtEpoch) {
-      this.nextArenaEventAtEpoch = nowEpoch + ARENA_EVENT_INTERVAL_MS;
+      this.nextArenaEventAtEpoch = nowEpoch + sc.arenaEventIntervalMs;
       const gen = this.generateArenaEvent(nowEpoch);
       if (gen) {
         this.arenaEvents.setEvent(gen.event);
@@ -1989,9 +2021,9 @@ export class SkycrashEngine {
       this.syncOrbVisuals(validSoloOrbs);
     }
 
-    // Spawn power-ups on intact tiles
-    if (nowEpoch >= this.nextPowerUpAtEpoch && this.activeOrbs.length < MAX_ACTIVE_POWERUPS) {
-      this.nextPowerUpAtEpoch = nowEpoch + POWERUP_SPAWN_INTERVAL_MS;
+    // Spawn power-ups on intact tiles (dynamic rate & cap!)
+    if (nowEpoch >= this.nextPowerUpAtEpoch && this.activeOrbs.length < sc.maxActivePowerUps) {
+      this.nextPowerUpAtEpoch = nowEpoch + sc.powerUpIntervalMs;
       const orb = this.createRandomPowerUpOrb(nowEpoch);
       if (orb) {
         this.syncOrbVisuals([...this.activeOrbs, orb]);
@@ -2001,6 +2033,7 @@ export class SkycrashEngine {
 
   private updateMultiplayerHostDirector(nowEpoch: number): void {
     if (!this.sharedMatchState) return;
+    const sc = this.skycrashScaling;
 
     // Disconnected players are eliminated so the round can still end with a winner
     if (this.livePlayerIds.size > 0) {
@@ -2014,11 +2047,11 @@ export class SkycrashEngine {
     let dirty = false;
     let nextState = this.sharedMatchState;
 
-    // Schedule next ring collapse
+    // Schedule next ring collapse using host's dynamic scaling parameters
     if (this.currentShrinkRing >= 1 && nowEpoch >= this.nextShrinkAtEpoch) {
       const ringToDrop = this.currentShrinkRing;
       this.currentShrinkRing -= 1;
-      this.nextShrinkAtEpoch = nowEpoch + SHRINK_INTERVAL_MS;
+      this.nextShrinkAtEpoch = nowEpoch + sc.shrinkIntervalMs;
 
       const ringList = this.arena.ringTiles.get(ringToDrop) ?? [];
       const nextDrops = { ...nextState.tileDrops };
@@ -2027,7 +2060,7 @@ export class SkycrashEngine {
         const warnAt = nowEpoch + stagger;
         nextDrops[tile.key] = {
           warnAt,
-          dropAt: warnAt + TILE_WARNING_DURATION_MS,
+          dropAt: warnAt + sc.tileWarningDurationMs,
         };
       });
 
@@ -2041,7 +2074,7 @@ export class SkycrashEngine {
       dirty = true;
     }
 
-    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - SHRINK_INTERVAL_MS + 5200) {
+    if (this.shrinkWarningText && nowEpoch > this.nextShrinkAtEpoch - sc.shrinkIntervalMs + 5200) {
       this.shrinkWarningText = null;
     }
 
@@ -2052,7 +2085,7 @@ export class SkycrashEngine {
       dirty = true;
     }
     if (nowEpoch >= this.nextArenaEventAtEpoch) {
-      this.nextArenaEventAtEpoch = nowEpoch + ARENA_EVENT_INTERVAL_MS;
+      this.nextArenaEventAtEpoch = nowEpoch + sc.arenaEventIntervalMs;
       const gen = this.generateArenaEvent(nowEpoch);
       if (gen) {
         this.arenaEvents.setEvent(gen.event);
@@ -2081,9 +2114,9 @@ export class SkycrashEngine {
       dirty = true;
     }
 
-    // Spawn power-ups
-    if (nowEpoch >= this.nextPowerUpAtEpoch && nextState.powerUps.length < MAX_ACTIVE_POWERUPS) {
-      this.nextPowerUpAtEpoch = nowEpoch + POWERUP_SPAWN_INTERVAL_MS;
+    // Spawn power-ups (dynamic rate & cap!)
+    if (nowEpoch >= this.nextPowerUpAtEpoch && nextState.powerUps.length < sc.maxActivePowerUps) {
+      this.nextPowerUpAtEpoch = nowEpoch + sc.powerUpIntervalMs;
       const orb = this.createRandomPowerUpOrb(nowEpoch);
       if (orb) {
         nextState = {
@@ -2100,8 +2133,9 @@ export class SkycrashEngine {
   }
 
   private getShrinkPhaseLabel(): string {
-    if (this.currentShrinkRing >= ARENA_RINGS) return 'Tactical Opening';
-    if (this.currentShrinkRing >= 7) return 'Outer Rings Cracking';
+    const startRings = this.skycrashScaling.arenaRings;
+    if (this.currentShrinkRing >= startRings) return 'Tactical Opening';
+    if (this.currentShrinkRing >= Math.ceil(startRings * 0.65)) return 'Outer Rings Cracking';
     if (this.currentShrinkRing >= 3) return 'Arena Shrinking';
     return 'Sudden Death!';
   }
@@ -2990,8 +3024,11 @@ export class SkycrashEngine {
       } else {
         this.spectateTargetId = null;
         const orbitAngle = this.elapsedSec * 0.18;
-        const orbitR = this.activeGameMode === 'skyball' ? 62 : 54;
-        desiredPos.set(Math.cos(orbitAngle) * orbitR, 38, Math.sin(orbitAngle) * orbitR);
+        const orbitR =
+          this.activeGameMode === 'skyball'
+            ? 62
+            : 26 + this.skycrashScaling.arenaRings * 2.8;
+        desiredPos.set(Math.cos(orbitAngle) * orbitR, 36, Math.sin(orbitAngle) * orbitR);
         desiredLook.set(0, this.activeGameMode === 'skyball' ? 1.5 : -0.5, 0);
       }
       targetFov = baseFov - 2;
@@ -3127,6 +3164,8 @@ export class SkycrashEngine {
       shrinkPhaseLabel: this.getShrinkPhaseLabel(),
       activeArenaEventLabel: activeEvtMeta ? activeEvtMeta.label : null,
       activeArenaEventColor: activeEvtMeta ? activeEvtMeta.color : null,
+      arenaTierLabel: this.skycrashScaling.tierLabel,
+      startingArenaRings: this.skycrashScaling.arenaRings,
       currentRingRadius: this.currentShrinkRing,
       killFeed: this.killFeed,
       elapsedSeconds:

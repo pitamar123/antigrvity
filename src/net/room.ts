@@ -10,6 +10,7 @@ import {
 } from 'trystero';
 import {
   ARENA_RINGS,
+  computeSkycrashScaling,
   COUNTDOWN_SECONDS,
   MAX_PLAYERS,
   SKYBALL_MATCH_DURATION_MS,
@@ -882,6 +883,7 @@ export class RoomClient {
     const matchStartEpoch = now + COUNTDOWN_SECONDS * 1000;
     const durationMs =
       this.skyballDurationMin === 7 ? 7 * 60_000 : SKYBALL_MATCH_DURATION_MS;
+    const skycrashScaling = computeSkycrashScaling(snap.players.length);
 
     const nextMatch: SharedMatchState = {
       gameMode,
@@ -896,6 +898,7 @@ export class RoomClient {
       tileDrops: {},
       powerUps: [],
       arenaEvent: null,
+      skycrashScaling,
       eliminatedIds: [],
       killCounts: {},
       saveCounts: {},
@@ -904,7 +907,7 @@ export class RoomClient {
       winningTeam: null,
       scoreboard: [],
       mvpHighlights: [],
-      shrinkRingIndex: ARENA_RINGS,
+      shrinkRingIndex: skycrashScaling.arenaRings,
       skyballDurationMin: this.skyballDurationMin,
       skyballScore: { cyan: 0, orange: 0 },
       skyballClockMsRemaining: durationMs,

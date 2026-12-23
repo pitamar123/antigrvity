@@ -10,6 +10,9 @@ interface CountdownOverlayProps {
   mapSubtitle: string;
   mapBadgeColor: string;
   vehicleLabel: string;
+  arenaTierLabel?: string;
+  startingArenaRings?: number;
+  totalCount?: number;
 }
 
 export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({
@@ -20,6 +23,9 @@ export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({
   mapSubtitle,
   mapBadgeColor,
   vehicleLabel,
+  arenaTierLabel,
+  startingArenaRings,
+  totalCount,
 }) => {
   const isGo = value === 0;
   const label = value > 0 ? String(value) : gameMode === 'skyball' ? 'KICKOFF!' : 'CRASH!';
@@ -50,6 +56,19 @@ export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({
             {mapName}
           </div>
           <div className="mt-0.5 text-xs font-medium text-white/70 sm:text-sm">{mapSubtitle}</div>
+          {gameMode === 'skycrash' && arenaTierLabel && startingArenaRings && (
+            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3 py-0.5 text-[10px] font-extrabold tracking-widest text-amber-200 uppercase">
+              <span>{arenaTierLabel}</span>
+              <span className="text-white/35">·</span>
+              <span>{startingArenaRings} Rings</span>
+              {totalCount ? (
+                <>
+                  <span className="text-white/35">·</span>
+                  <span>{totalCount} Pilots</span>
+                </>
+              ) : null}
+            </div>
+          )}
         </div>
       )}
 

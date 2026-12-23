@@ -137,26 +137,28 @@ export function applySmashHit(
   rawDamage: number,
   attackerId: string | null,
   nowMs: number,
-  bonusLiftVy = 0
+  bonusLiftVy = 0,
+  matchKbMult = 1.0,
+  matchDmgMult = 1.0
 ): AppliedHitResult {
   if (!victim.alive || isShieldActive(victim, nowMs)) {
     return { blocked: true, damageAdded: 0, appliedForce: 0 };
   }
 
-  let kbScale = 1.0;
-  let dmgScale = 1.0;
+  let kbScale = matchKbMult;
+  let dmgScale = matchDmgMult;
 
   if (isAnchorActive(victim, nowMs)) {
-    kbScale = Math.min(kbScale, 0.2);
-    dmgScale = Math.min(dmgScale, 0.75);
+    kbScale *= 0.2;
+    dmgScale *= 0.75;
   }
   if (isHeavyArmorActive(victim, nowMs)) {
-    kbScale = Math.min(kbScale, 0.3);
-    dmgScale = Math.min(dmgScale, 0.3);
+    kbScale *= 0.3;
+    dmgScale *= 0.3;
   }
   if (isSuperBoostActive(victim, nowMs)) {
-    kbScale = Math.min(kbScale, 0.5);
-    dmgScale = Math.min(dmgScale, 0.5);
+    kbScale *= 0.5;
+    dmgScale *= 0.5;
   }
 
   const damageAdded = Math.max(0, Math.round(rawDamage * dmgScale));
@@ -510,7 +512,9 @@ function computeImpactSpec(
 export function resolveCollisionOnVictim(
   victim: CraftKinematics,
   attacker: CraftKinematics,
-  nowMs: number
+  nowMs: number,
+  matchKbMult = 1.0,
+  matchDmgMult = 1.0
 ): VictimCollisionOutcome {
   if (!victim.alive || !attacker.alive || Math.abs(victim.y - attacker.y) > 2.4) {
     return {
@@ -562,7 +566,10 @@ export function resolveCollisionOnVictim(
     spec.baseForce,
     spec.rawDamage,
     attacker.id,
-    nowMs
+    nowMs,
+    0,
+    matchKbMult,
+    matchDmgMult
   );
 
   const intensity = Math.min(1.6, Math.max(0.4, applied.appliedForce / 22));
@@ -596,7 +603,9 @@ export interface SoloPairCollisionOutcome {
 export function resolveSoloPairCollision(
   a: CraftKinematics,
   b: CraftKinematics,
-  nowMs: number
+  nowMs: number,
+  matchKbMult = 1.0,
+  matchDmgMult = 1.0
 ): SoloPairCollisionOutcome {
   if (!a.alive || !b.alive || Math.abs(a.y - b.y) > 2.4) {
     return { occurred: false, midX: 0, midY: 0, midZ: 0, intensity: 0, shieldClang: false };
@@ -625,8 +634,30 @@ export function resolveSoloPairCollision(
   const specOnB = computeImpactSpec(b, a, nx, nz, nowMs);
   const specOnA = computeImpactSpec(a, b, -nx, -nz, nowMs);
 
-  const hitB = applySmashHit(b, specOnB.dirX, specOnB.dirZ, specOnB.baseForce, specOnB.rawDamage, a.id, nowMs);
-  const hitA = applySmashHit(a, specOnA.dirX, specOnA.dirZ, specOnA.baseForce, specOnA.rawDamage, b.id, nowMs);
+  const hitB = applySmashHit(
+    b,
+    specOnB.dirX,
+    specOnB.dirZ,
+    specOnB.baseForce,
+    specOnB.rawDamage,
+    a.id,
+    nowMs,
+    0,
+    matchKbMult,
+    matchDmgMult
+  );
+  const hitA = applySmashHit(
+    a,
+    specOnA.dirX,
+    specOnA.dirZ,
+    specOnA.baseForce,
+    specOnA.rawDamage,
+    b.id,
+    nowMs,
+    0,
+    matchKbMult,
+    matchDmgMult
+  );
 
   const maxForce = Math.max(hitA.appliedForce, hitB.appliedForce);
   const intensity = Math.min(1.6, Math.max(0.45, maxForce / 22));

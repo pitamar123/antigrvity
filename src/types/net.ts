@@ -10,6 +10,7 @@ import type {
   PowerUpType,
   ScoreRow,
   SkyballDurationMin,
+  SkycrashMatchScaling,
   TeamId,
 } from './game';
 
@@ -40,6 +41,7 @@ export interface SharedMatchState {
   teams: Record<string, TeamId>; // assigned teams for SKYBALL
   tileDrops: Record<string, { warnAt: number; dropAt: number }>; // epoch ms
   arenaEvent?: ActiveArenaEvent | null; // SKYCRASH mid-round tactical arena event
+  skycrashScaling?: SkycrashMatchScaling; // host-computed player-count scaling parameters
   powerUps: PowerUpOrb[];
   eliminatedIds: string[];
   killCounts: Record<string, number>; // KOs in SKYCRASH, Goals in SKYBALL
@@ -49,7 +51,7 @@ export interface SharedMatchState {
   winningTeam?: TeamId | null;
   scoreboard: ScoreRow[];
   mvpHighlights?: MvpHighlight[];
-  shrinkRingIndex: number; // current outermost intact ring (10 down to 0)
+  shrinkRingIndex: number; // current outermost intact ring (starting rings down to 0)
   // SKYBALL authoritative match state
   skyballDurationMin?: SkyballDurationMin;
   skyballScore?: { cyan: number; orange: number };

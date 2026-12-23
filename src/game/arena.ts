@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { TilePhase } from '../types/game';
-import { ARENA_RINGS, HEX_GAP, HEX_RADIUS } from './constants';
+import { ARENA_MAX_RINGS, ARENA_RINGS, HEX_GAP, HEX_RADIUS } from './constants';
 import { DEFAULT_LOBBY_MAP_ID, getMapDefinition, type MapDefinition } from './maps';
 import {
   getCenterMedallionTexture,
@@ -70,14 +70,16 @@ export function worldToAxialRound(x: number, z: number): { q: number; r: number 
 }
 
 /**
- * High-performance 169-tile hexagonal arena rendered in just 4 InstancedMesh draw calls
- * (top faces, thick monolith sides, metallic bezels, and additive molten-fissure warning caps).
+ * High-performance dynamically-sized hexagonal arena (up to 11 rings / 397 tiles)
+ * rendered in just 4 InstancedMesh draw calls (top faces, thick monolith sides,
+ * metallic bezels, and additive molten-fissure warning caps).
  */
 export class HexArena {
   public readonly group = new THREE.Group();
   public readonly tiles = new Map<string, HexTile>();
   public readonly ringTiles = new Map<number, HexTile[]>();
   private tileList: HexTile[] = [];
+  private activeRings = ARENA_RINGS;
 
   private topGeo: THREE.CylinderGeometry;
   private monolithGeo: THREE.CylinderGeometry;
@@ -111,11 +113,11 @@ export class HexArena {
     this.currentMap = initialMap ?? getMapDefinition(DEFAULT_LOBBY_MAP_ID);
     const innerR = HEX_RADIUS - HEX_GAP;
 
-    // Build tile metadata first so we know exact instance count (169 for ARENA_RINGS = 7)
+    // Pre-build tile metadata up to ARENA_MAX_RINGS (397 tiles) so resizing rings is zero-allocation!
     let idx = 0;
-    for (let q = -ARENA_RINGS; q <= ARENA_RINGS; q++) {
-      const r1 = Math.max(-ARENA_RINGS, -q - ARENA_RINGS);
-      const r2 = Math.min(ARENA_RINGS, -q + ARENA_RINGS);
+    for (let q = -ARENA_MAX_RINGS; q <= ARENA_MAX_RINGS; q++) {
+      const r1 = Math.max(-ARENA_MAX_RINGS, -q - ARENA_MAX_RINGS);
+      const r2 = Math.min(ARENA_MAX_RINGS, -q + ARENA_MAX_RINGS);
       for (let r = r1; r <= r2; r++) {
         const ring = hexRing(q, r);
         const { x, z } = axialToWorld(q, r);
@@ -317,25 +319,40 @@ export class HexArena {
     }
   }
 
-  public reset(): void {
+  public getActiveRings(): number {
+    return this.activeRings;
+  }
+
+  public reset(activeRings: number = this.activeRings): void {
+    this.activeRings = Math.max(3, Math.min(ARENA_MAX_RINGS, Math.round(activeRings)));
+
     for (const tile of this.tileList) {
-      tile.phase = 'intact';
       tile.warnAt = null;
       tile.dropAt = null;
-      tile.y = 0;
       tile.vy = 0;
       tile.rotX = 0;
       tile.rotZ = 0;
 
-      this.writeTileMatrices(tile, tile.x, 0, tile.z, 0, 0, false);
+      if (tile.ring > this.activeRings) {
+        tile.phase = 'gone';
+        tile.y = -120;
+        this.topInst.setMatrixAt(tile.index, this.zeroMatrix);
+        this.rimInst.setMatrixAt(tile.index, this.zeroMatrix);
+        this.monolithInst.setMatrixAt(tile.index, this.zeroMatrix);
+        this.crackInst.setMatrixAt(tile.index, this.zeroMatrix);
+      } else {
+        tile.phase = 'intact';
+        tile.y = 0;
+        this.writeTileMatrices(tile, tile.x, 0, tile.z, 0, 0, false);
 
-      this.colorScratch.setHex(tile.baseTopColor);
-      this.topInst.setColorAt(tile.index, this.colorScratch);
+        this.colorScratch.setHex(tile.baseTopColor);
+        this.topInst.setColorAt(tile.index, this.colorScratch);
 
-      this.colorScratch.setHex(tile.baseRimColor);
-      this.rimInst.setColorAt(tile.index, this.colorScratch);
+        this.colorScratch.setHex(tile.baseRimColor);
+        this.rimInst.setColorAt(tile.index, this.colorScratch);
 
-      this.crackInst.setColorAt(tile.index, this.warnStartCol);
+        this.crackInst.setColorAt(tile.index, this.warnStartCol);
+      }
     }
 
     this.medallionMesh.visible = this.currentMap.id === 'sky_colosseum';
@@ -537,8 +554,8 @@ export class HexArena {
 
   public getSpawnPoints(count: number): Array<{ x: number; z: number; yaw: number }> {
     const safeCount = Math.max(1, count);
-    // Spacious outer-mid spawn ring on our 10-ring arena so 10 players have rich opening positioning!
-    const spawnDist = Math.min(ARENA_RINGS - 2.2, 7.4) * HEX_RADIUS * 1.62;
+    // Proportionally place spawn ring safely inside the active perimeter (6-ring duel -> 11-ring grand battle)
+    const spawnDist = Math.max(2.6, this.activeRings - 2.15) * HEX_RADIUS * 1.56;
     const points: Array<{ x: number; z: number; yaw: number }> = [];
     for (let i = 0; i < safeCount; i++) {
       const angle = (i / safeCount) * Math.PI * 2;

@@ -6,6 +6,22 @@ export type TeamId = 'cyan' | 'orange';
 
 export type SkyballDurationMin = 5 | 7;
 
+export interface SkycrashMatchScaling {
+  participantCount: number;
+  tierLabel: string; // 'Duel Arena' | 'Skirmish Arena' | 'Grand Arena'
+  arenaRings: number; // active hex rings (6..11)
+  tileCount: number; // 1 + 3*r*(r+1)
+  shrinkInitialDelayMs: number;
+  shrinkIntervalMs: number;
+  tileWarningDurationMs: number;
+  knockbackMult: number; // multiplier on incoming knockback (higher = punchier duels, lower = tankier large lobbies)
+  damageMult: number; // multiplier on incoming Smash % damage
+  powerUpIntervalMs: number;
+  maxActivePowerUps: number;
+  arenaEventInitialDelayMs: number;
+  arenaEventIntervalMs: number;
+}
+
 export type ConnectionQuality = 'excellent' | 'good' | 'fair' | 'poor' | 'offline';
 
 export type PowerUpType =
@@ -198,6 +214,8 @@ export interface HudSnapshot {
   shrinkPhaseLabel: string;
   activeArenaEventLabel: string | null;
   activeArenaEventColor: string | null;
+  arenaTierLabel: string;
+  startingArenaRings: number;
   currentRingRadius: number;
   killFeed: EliminationEvent[];
   elapsedSeconds: number;

@@ -55,6 +55,8 @@ const INITIAL_HUD: HudSnapshot = {
   shrinkPhaseLabel: 'Tactical Opening',
   activeArenaEventLabel: null,
   activeArenaEventColor: null,
+  arenaTierLabel: 'Grand Arena',
+  startingArenaRings: ARENA_RINGS,
   currentRingRadius: ARENA_RINGS,
   killFeed: [],
   elapsedSeconds: 0,
@@ -142,6 +144,7 @@ export const App: React.FC = () => {
   const [color, setColor] = useState<string>(loadInitialColor);
   const [selectedMode, setSelectedMode] = useState<GameMode>(loadInitialMode);
   const [skyballDurationMin, setSkyballDurationMin] = useState<SkyballDurationMin>(5);
+  const [soloSkycrashCount, setSoloSkycrashCount] = useState<number>(8);
   const [urlInviteCode] = useState<string | null>(() => getRoomCodeFromUrl());
   const [joinCodeInput, setJoinCodeInput] = useState<string>(() => getRoomCodeFromUrl() ?? '');
   const [roomStatus, setRoomStatus] = useState<RoomStatusSnapshot>(INITIAL_ROOM_STATUS);
@@ -319,11 +322,11 @@ export const App: React.FC = () => {
       }
       setSelectedMode(mode);
       setIsSolo(true);
-      // 3v3 (5 bots + player = 6 crafts) in SKYBALL; 8 crafts (7 bots) in SKYCRASH
-      const bots = mode === 'skyball' ? 5 : 7;
+      // 3v3 (5 bots + player = 6 crafts) in SKYBALL; user-chosen 2..10 pilots in SKYCRASH
+      const bots = mode === 'skyball' ? 5 : Math.max(1, soloSkycrashCount - 1);
       engineRef.current?.startSoloMatch(nickname, color, bots, mode, skyballDurationMin);
     },
-    [nickname, color, roomStatus.status, skyballDurationMin]
+    [nickname, color, roomStatus.status, skyballDurationMin, soloSkycrashCount]
   );
 
   const handlePlayAgain = useCallback(
@@ -334,7 +337,7 @@ export const App: React.FC = () => {
         engineRef.current?.startSoloMatch(
           nickname,
           color,
-          nextMode === 'skyball' ? 5 : 7,
+          nextMode === 'skyball' ? 5 : Math.max(1, soloSkycrashCount - 1),
           nextMode,
           skyballDurationMin
         );
@@ -342,7 +345,7 @@ export const App: React.FC = () => {
         roomRef.current?.startMatch(modeOverride);
       }
     },
-    [isSolo, hud.gameMode, nickname, color, roomStatus.isHost, skyballDurationMin]
+    [isSolo, hud.gameMode, nickname, color, roomStatus.isHost, skyballDurationMin, soloSkycrashCount]
   );
 
   const handleBackToLobby = useCallback(() => {
@@ -418,6 +421,7 @@ export const App: React.FC = () => {
           color={color}
           selectedMode={selectedMode}
           skyballDurationMin={skyballDurationMin}
+          soloSkycrashCount={soloSkycrashCount}
           joinCodeInput={joinCodeInput}
           invitedFromUrl={Boolean(urlInviteCode)}
           roomStatus={roomStatus}
@@ -430,6 +434,7 @@ export const App: React.FC = () => {
           onColorChange={setColor}
           onSelectMode={handleSelectMode}
           onSelectSkyballDuration={handleSelectSkyballDuration}
+          onSelectSoloSkycrashCount={setSoloSkycrashCount}
           onSwapTeam={handleSwapTeam}
           onJoinCodeInputChange={setJoinCodeInput}
           onCreateRoom={handleCreateRoom}
@@ -454,6 +459,9 @@ export const App: React.FC = () => {
           mapSubtitle={hud.mapSubtitle}
           mapBadgeColor={hud.mapBadgeColor}
           vehicleLabel={hud.vehicleLabel}
+          arenaTierLabel={hud.arenaTierLabel}
+          startingArenaRings={hud.startingArenaRings}
+          totalCount={hud.totalCount}
         />
       )}
 

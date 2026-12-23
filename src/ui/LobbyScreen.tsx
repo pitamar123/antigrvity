@@ -22,7 +22,7 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react';
-import { MAX_PLAYERS, NEON_COLORS } from '../game/constants';
+import { computeSkycrashScaling, MAX_PLAYERS, NEON_COLORS } from '../game/constants';
 import { buildInviteLink, normalizeRoomCode } from '../net/room';
 import type { GameMode, QualityTier, SkyballDurationMin } from '../types/game';
 import type { RoomStatusSnapshot } from '../types/net';
@@ -33,6 +33,7 @@ interface LobbyScreenProps {
   color: string;
   selectedMode: GameMode;
   skyballDurationMin: SkyballDurationMin;
+  soloSkycrashCount: number;
   joinCodeInput: string;
   invitedFromUrl: boolean;
   roomStatus: RoomStatusSnapshot;
@@ -45,6 +46,7 @@ interface LobbyScreenProps {
   onColorChange: (hex: string) => void;
   onSelectMode: (mode: GameMode) => void;
   onSelectSkyballDuration: (min: SkyballDurationMin) => void;
+  onSelectSoloSkycrashCount: (count: number) => void;
   onSwapTeam: () => void;
   onJoinCodeInputChange: (code: string) => void;
   onCreateRoom: () => void;
@@ -64,11 +66,14 @@ const QUALITY_OPTIONS: Array<{ id: QualityTier; label: string }> = [
   { id: 'high', label: 'High' },
 ];
 
+const SOLO_PILOT_PRESETS = [2, 5, 8, 10] as const;
+
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   nickname,
   color,
   selectedMode,
   skyballDurationMin,
+  soloSkycrashCount,
   joinCodeInput,
   invitedFromUrl,
   roomStatus,
@@ -81,6 +86,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onColorChange,
   onSelectMode,
   onSelectSkyballDuration,
+  onSelectSoloSkycrashCount,
   onSwapTeam,
   onJoinCodeInputChange,
   onCreateRoom,
@@ -102,6 +108,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     ? roomStatus.skyballDurationMin
     : skyballDurationMin;
   const canPickMode = !roomStatus.connected || roomStatus.isHost;
+  const previewScaling = computeSkycrashScaling(
+    roomStatus.connected ? Math.max(2, roomStatus.players.length) : soloSkycrashCount
+  );
 
   const handleFullscreen = async () => {
     try {
@@ -282,6 +291,43 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </button>
             </div>
 
+            {/* SKYCRASH Dynamic Scaling Preview (with Solo 2P/5P/8P/10P selector!) */}
+            {activeMode === 'skycrash' && (
+              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/8 px-3 py-1.5">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-extrabold tracking-wider text-amber-200 uppercase">
+                    {previewScaling.tierLabel} · {previewScaling.arenaRings} Rings
+                  </div>
+                  <div className="text-[10px] text-white/60">
+                    {roomStatus.connected
+                      ? `Auto-scaled for ${roomStatus.players.length} pilot${roomStatus.players.length === 1 ? '' : 's'}`
+                      : `${previewScaling.tileCount} tiles · Auto-scales by pilots`}
+                  </div>
+                </div>
+                {!roomStatus.connected && (
+                  <div className="flex shrink-0 items-center gap-1">
+                    {SOLO_PILOT_PRESETS.map((n) => {
+                      const active = soloSkycrashCount === n;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => onSelectSoloSkycrashCount(n)}
+                          className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold transition ${
+                            active
+                              ? 'border-amber-300/80 bg-amber-400/28 text-white'
+                              : 'border-white/12 bg-white/6 text-white/60 hover:text-white'
+                          }`}
+                        >
+                          {n}P
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* SKYBALL Match Length Selector (5m / 7m) */}
             {activeMode === 'skyball' && (
               <div className="mt-2.5 flex items-center justify-between rounded-xl border border-cyan-400/25 bg-cyan-500/8 px-3 py-1.5">
@@ -453,7 +499,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <Bot className="h-4 w-4 text-cyan-300" />
                 {activeMode === 'skyball'
                   ? 'Solo SKYBALL — 3v3 Rocket Soccer'
-                  : 'Solo SKYCRASH — 8 Crafts · Random Maps'}
+                  : `Solo SKYCRASH — ${soloSkycrashCount} Pilots · ${previewScaling.tierLabel}`}
               </button>
             </div>
           )}

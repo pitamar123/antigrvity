@@ -1,4 +1,4 @@
-import type { PowerUpType } from '../types/game';
+import type { PowerUpType, SkycrashMatchScaling } from '../types/game';
 
 export const MAX_PLAYERS = 10;
 export const TRYSTERO_APP_ID = 'pitamar123-skycrash-arena-v1';
@@ -28,24 +28,77 @@ export const BOT_ROSTER = [
   { nickname: 'Titan', color: '#cfd8e3' },
 ] as const;
 
-// Expanded ~45% Larger SKYCRASH Arena (axial hex grid: radius 10 -> 331 hex tiles!)
+// Dynamic SKYCRASH Hex Arena (pre-instanced up to 11 rings = 397 tiles; lobby default = 10 rings)
+export const ARENA_MAX_RINGS = 11;
 export const ARENA_RINGS = 10;
 export const HEX_RADIUS = 2.65;
 export const HEX_GAP = 0.14;
 export const HEX_THICKNESS = 1.05;
 export const ARENA_SURFACE_Y = 0;
 
-// Long, Suspenseful Multi-Stage SKYCRASH Collapse Pacing
+// Baseline SKYCRASH Pacing (dynamically scaled by computeSkycrashScaling per participant count)
 export const COUNTDOWN_SECONDS = 3;
-export const SHRINK_INITIAL_DELAY_MS = 26_000; // 26s tactical opening skirmish
-export const SHRINK_INTERVAL_MS = 18_500; // 18.5s per ring collapse wave
-export const TILE_WARNING_DURATION_MS = 7_500; // 3.75s Cracked Warning + 3.75s Violent Shaking before drop!
+export const SHRINK_INITIAL_DELAY_MS = 26_000;
+export const SHRINK_INTERVAL_MS = 18_500;
+export const TILE_WARNING_DURATION_MS = 7_500;
 export const ARENA_EVENT_INITIAL_DELAY_MS = 16_000;
 export const ARENA_EVENT_INTERVAL_MS = 25_000;
 export const ARENA_EVENT_DURATION_MS = 14_000;
 export const POWERUP_SPAWN_INTERVAL_MS = 4500;
 export const MAX_ACTIVE_POWERUPS = 7;
 export const POWERUP_PICKUP_RADIUS = 2.6;
+
+/**
+ * Dynamically scales SKYCRASH arena size, tile-cracking/collapse pacing,
+ * Stability knockback resistance, and power-up / arena-event cadence
+ * based on starting participant count (2..10 players or players + bots).
+ */
+export function computeSkycrashScaling(rawCount: number): SkycrashMatchScaling {
+  const count = Math.max(1, Math.min(MAX_PLAYERS, Math.round(rawCount)));
+  // Normalized 0..1 ramp from 2 players (tight fast duel) to 10 players (epic grand battle)
+  const t = Math.max(0, Math.min(1, (count - 2) / 8));
+
+  let arenaRings: number;
+  let tierLabel: string;
+  if (count <= 2) {
+    arenaRings = 6; // 127 tiles — razor-tight duel arena
+    tierLabel = 'Duel Arena';
+  } else if (count === 3) {
+    arenaRings = 7; // 169 tiles — 3-way duel
+    tierLabel = 'Duel Arena';
+  } else if (count <= 5) {
+    arenaRings = 8; // 217 tiles — medium skirmish
+    tierLabel = 'Skirmish Arena';
+  } else if (count <= 7) {
+    arenaRings = 9; // 271 tiles — large clash
+    tierLabel = count === 6 ? 'Skirmish Arena' : 'Grand Arena';
+  } else if (count <= 9) {
+    arenaRings = 10; // 331 tiles — sprawling battle
+    tierLabel = 'Grand Arena';
+  } else {
+    arenaRings = ARENA_MAX_RINGS; // 11 rings = 397 tiles — massive 10-pilot colosseum!
+    tierLabel = 'Grand Arena';
+  }
+
+  const tileCount = 1 + 3 * arenaRings * (arenaRings + 1);
+  const lerp = (a: number, b: number) => a + (b - a) * t;
+
+  return {
+    participantCount: count,
+    tierLabel,
+    arenaRings,
+    tileCount,
+    shrinkInitialDelayMs: Math.round(lerp(12_000, 35_000)),
+    shrinkIntervalMs: Math.round(lerp(10_500, 22_500)),
+    tileWarningDurationMs: Math.round(lerp(5_200, 8_800)),
+    knockbackMult: Number(lerp(1.08, 0.78).toFixed(3)),
+    damageMult: Number(lerp(1.12, 0.76).toFixed(3)),
+    powerUpIntervalMs: Math.round(lerp(6_200, 3_100)),
+    maxActivePowerUps: Math.round(lerp(4, 9)),
+    arenaEventInitialDelayMs: Math.round(lerp(11_000, 18_500)),
+    arenaEventIntervalMs: Math.round(lerp(19_000, 28_000)),
+  };
+}
 
 // Hover-Craft Physics
 export const CRAFT_RADIUS = 1.18;
