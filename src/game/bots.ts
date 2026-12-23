@@ -157,18 +157,20 @@ export class BotBrain {
 
     // Tactical power-up activation
     if (bot.heldPowerUp) {
-      if (bot.heldPowerUp === 'shockwave' && closestEnemy && closestEnemyDist < 8.8) {
+      if (bot.heldPowerUp === 'shockwave' && closestEnemy && closestEnemyDist < 12.2) {
         usePowerUp = true;
       } else if (
         bot.heldPowerUp === 'shield' &&
-        (inDanger || (closestEnemy && closestEnemyDist < 6.5 && closestEnemy.boosting))
+        (inDanger ||
+          nowMs < bot.knockbackUntil ||
+          (closestEnemy && closestEnemyDist < 7.0 && closestEnemy.boosting))
       ) {
         usePowerUp = true;
       } else if (
         bot.heldPowerUp === 'super_boost' &&
         !inDanger &&
         closestEnemy &&
-        closestEnemyDist < 16
+        closestEnemyDist < 18
       ) {
         usePowerUp = true;
       }

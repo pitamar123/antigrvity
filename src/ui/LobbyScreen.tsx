@@ -4,14 +4,18 @@ import {
   Check,
   Copy,
   Crown,
+  Loader2,
   LogOut,
   Maximize,
   Play,
   Plus,
+  RefreshCw,
   Sparkles,
   Users,
   Volume2,
   VolumeX,
+  Wifi,
+  WifiOff,
   Zap,
 } from 'lucide-react';
 import { MAX_PLAYERS, NEON_COLORS } from '../game/constants';
@@ -31,6 +35,7 @@ interface LobbyScreenProps {
   onJoinCodeInputChange: (code: string) => void;
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
+  onRetryJoin: () => void;
   onLeaveRoom: () => void;
   onStartMultiplayerMatch: () => void;
   onStartSoloMode: () => void;
@@ -50,6 +55,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onJoinCodeInputChange,
   onCreateRoom,
   onJoinRoom,
+  onRetryJoin,
   onLeaveRoom,
   onStartMultiplayerMatch,
   onStartSoloMode,
@@ -88,8 +94,14 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     }
   };
 
+  const isSearching = roomStatus.status === 'connecting' || roomStatus.status === 'searching';
+  const relaysOk = roomStatus.relaysConnected > 0;
+
   return (
-    <div className="safe-pad pointer-events-auto fixed inset-0 z-20 flex flex-col gap-3 overflow-y-auto overscroll-contain md:p-8" style={{ touchAction: 'pan-y' }}>
+    <div
+      className="safe-pad pointer-events-auto fixed inset-0 z-20 flex flex-col gap-3 overflow-y-auto overscroll-contain md:p-8"
+      style={{ touchAction: 'pan-y' }}
+    >
       {/* Top Brand Header */}
       <div className="flex shrink-0 items-start justify-between gap-3">
         <div className="pointer-events-auto">
@@ -101,7 +113,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             SKYCRASH
           </h1>
           <p className="mt-1 text-xs text-white/75 sm:text-sm [@media(max-height:500px)]:hidden">
-            Boost, bump &amp; blast rivals off the crumbling sky arena.
+            Build damage %, boost-ram &amp; launch rivals off the crumbling sky arena.
           </p>
         </div>
 
@@ -190,13 +202,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
           {/* Error Banner */}
           {roomStatus.error && (
-            <div className="mb-4 rounded-xl border border-rose-400/40 bg-rose-500/20 px-3.5 py-2.5 text-xs font-medium text-rose-200">
+            <div className="mb-4 rounded-xl border border-rose-400/40 bg-rose-500/20 px-3.5 py-2.5 text-xs leading-relaxed font-medium text-rose-100">
               {roomStatus.error}
             </div>
           )}
 
-          {/* Not Connected: Create / Join / Solo */}
-          {!roomStatus.connected ? (
+          {/* State 1: Idle -> Create / Join / Solo */}
+          {roomStatus.status === 'idle' && (
             <div className="space-y-3.5">
               <button
                 type="button"
@@ -217,7 +229,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 {invitedFromUrl && joinCodeInput.length === 4 && (
                   <div className="flex items-center gap-1.5 text-xs font-medium text-cyan-300">
                     <Zap className="h-3.5 w-3.5" />
-                    Invite link detected — click Join to enter room {joinCodeInput}
+                    Invite link detected — tap Join to enter room {joinCodeInput}
                   </div>
                 )}
                 <div className="flex gap-2">
@@ -256,13 +268,100 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 Solo Practice / Bot Mode (6 Crafts)
               </button>
             </div>
-          ) : (
-            /* Connected Room Lobby */
+          )}
+
+          {/* State 2: Connecting / Searching for Room */}
+          {isSearching && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Loader2 className="h-5 w-5 animate-spin text-amber-300" />
+                    <div>
+                      <div className="text-xs font-bold tracking-wider text-amber-200 uppercase">
+                        {roomStatus.status === 'connecting'
+                          ? 'Connecting to relays…'
+                          : roomStatus.searchTimedOut
+                            ? `Still searching for ${roomStatus.roomCode}`
+                            : `Searching for room ${roomStatus.roomCode}…`}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-white/65">
+                        {roomStatus.isCreator
+                          ? 'Opening room and calibrating clock…'
+                          : `Waiting for host response (${roomStatus.searchElapsedSec}s)`}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="font-display rounded-lg bg-white/10 px-2.5 py-1 text-sm font-black tracking-[0.18em] text-white">
+                    {roomStatus.roomCode}
+                  </span>
+                </div>
+
+                {/* Live Relay & Diagnostics Bar */}
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/10 pt-2.5 text-[11px]">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${
+                      relaysOk
+                        ? 'bg-emerald-500/20 text-emerald-200'
+                        : 'bg-amber-500/20 text-amber-200'
+                    }`}
+                  >
+                    {relaysOk ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                    Relays: {roomStatus.relaysConnected}/{roomStatus.relaysTotal}
+                  </span>
+                  {roomStatus.peerFailures > 0 && (
+                    <span className="rounded-full bg-rose-500/20 px-2 py-0.5 font-semibold text-rose-200">
+                      NAT retries: {roomStatus.peerFailures}
+                    </span>
+                  )}
+                  {roomStatus.clockSkewCorrectedMs !== 0 && (
+                    <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 font-semibold text-cyan-200">
+                      Clock auto-synced
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={onRetryJoin}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-cyan-300/40 bg-cyan-400/20 px-4 py-2.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-400/30 active:scale-[0.98]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry Now
+                </button>
+                <button
+                  type="button"
+                  onClick={onLeaveRoom}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-4 py-2.5 text-xs font-bold text-white/80 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-100 active:scale-[0.98]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* State 3: Connected Room Lobby */}
+          {roomStatus.connected && (
             <div className="space-y-4">
               <div className="flex items-center justify-between rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-4 py-3">
                 <div>
-                  <div className="text-[11px] font-semibold tracking-wider text-cyan-200/80 uppercase">
-                    Room Code
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold tracking-wider text-cyan-200/80 uppercase">
+                      Room Code
+                    </span>
+                    <span
+                      title="Connected signaling relays"
+                      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                        relaysOk
+                          ? 'bg-emerald-500/20 text-emerald-200'
+                          : 'bg-amber-500/20 text-amber-200'
+                      }`}
+                    >
+                      {relaysOk ? <Wifi className="h-2.5 w-2.5" /> : <WifiOff className="h-2.5 w-2.5" />}
+                      {roomStatus.relaysConnected}/{roomStatus.relaysTotal}
+                    </span>
                   </div>
                   <div className="font-display text-2xl font-black tracking-[0.2em] text-white">
                     {roomStatus.roomCode}
@@ -287,6 +386,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   </button>
                 </div>
               </div>
+
+              {!relaysOk && roomStatus.isHost && (
+                <div className="rounded-xl border border-amber-400/30 bg-amber-500/15 px-3 py-2 text-[11px] leading-relaxed text-amber-100">
+                  Connecting to relays… If this stays at 0, your Wi-Fi or VPN may block WebSockets — try mobile data.
+                </div>
+              )}
 
               {/* Connected Players Roster */}
               <div>
@@ -348,7 +453,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   </button>
                   {roomStatus.players.length < 2 && (
                     <p className="text-center text-[11px] text-white/55">
-                      Share the invite link so friends can join — or start now to test the arena.
+                      Keep this tab open while friends join via the invite link or room code.
                     </p>
                   )}
                 </div>
@@ -364,7 +469,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         {/* Right-side compact How-to-Play floating card (desktop) */}
         <div className="pointer-events-auto hidden max-w-xs rounded-2xl border border-white/12 bg-[#120b28]/60 p-4 text-xs text-white/80 backdrop-blur-md lg:block">
           <div className="font-display mb-2.5 text-xs font-bold tracking-wider text-amber-300 uppercase">
-            Flight Controls
+            Flight Controls &amp; Rules
           </div>
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
@@ -380,11 +485,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <span className="rounded bg-white/12 px-2 py-0.5 font-mono text-[11px] text-amber-200">SHIFT / E</span>
             </div>
           </div>
-          <div className="mt-3.5 border-t border-white/10 pt-3 text-[11px] leading-relaxed text-white/65">
-            Outer hex tiles flash <span className="font-semibold text-amber-300">amber/red</span> and collapse into the clouds. Grab glowing orbs for{' '}
-            <span className="text-cyan-300">Shockwave</span>,{' '}
-            <span className="text-amber-300">Super Boost</span>, or{' '}
-            <span className="text-emerald-300">Shield</span>!
+          <div className="mt-3.5 space-y-2 border-t border-white/10 pt-3 text-[11px] leading-relaxed text-white/65">
+            <p>
+              <span className="font-semibold text-white">Smash Knockback:</span> Everyone starts at{' '}
+              <span className="font-bold text-white">0%</span>. Every hit raises your{' '}
+              <span className="font-bold text-amber-300">%</span> — the higher it climbs, the farther you fly!
+            </p>
+            <p>
+              Grab glowing orbs for <span className="font-semibold text-cyan-300">Shockwave</span> (huge radial blast),{' '}
+              <span className="font-semibold text-amber-300">Overdrive</span> (2× ram + heavy armor), or{' '}
+              <span className="font-semibold text-emerald-300">Aegis Shield</span> (stops slides &amp; bounces attackers)!
+            </p>
           </div>
         </div>
       </div>
@@ -394,11 +505,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <div className="shrink-0 pb-1 text-center text-[11px] leading-relaxed text-white/60">
           <span className="font-semibold text-cyan-200">Left thumb:</span> steer &amp; thrust ·{' '}
           <span className="font-semibold text-cyan-200">BOOST:</span> hold ·{' '}
-          <span className="font-semibold text-amber-200">POWER:</span> tap. Landscape works best.
+          <span className="font-semibold text-amber-200">POWER:</span> tap. Higher % = bigger knockback!
         </div>
       ) : (
         <div className="flex shrink-0 items-center justify-between text-[11px] text-white/45">
-          <span>Zero-server WebRTC P2P via Trystero</span>
+          <span>Zero-server WebRTC P2P · 14 relays + auto clock sync</span>
           <span className="hidden sm:inline">Press M anytime to mute audio</span>
         </div>
       )}

@@ -17,6 +17,7 @@ const INITIAL_HUD: HudSnapshot = {
   phase: 'lobby',
   countdownValue: 0,
   stamina: 100,
+  damage: 0,
   boosting: false,
   heldPowerUp: null,
   superBoostRemaining: 0,
@@ -36,12 +37,20 @@ const INITIAL_HUD: HudSnapshot = {
 };
 
 const INITIAL_ROOM_STATUS: RoomStatusSnapshot = {
+  status: 'idle',
   connected: false,
   roomCode: null,
   selfId: null,
   hostId: null,
   isHost: false,
+  isCreator: false,
   players: [],
+  relaysConnected: 0,
+  relaysTotal: 14,
+  searchElapsedSec: 0,
+  searchTimedOut: false,
+  peerFailures: 0,
+  clockSkewCorrectedMs: 0,
   error: null,
   matchState: null,
 };
@@ -114,6 +123,9 @@ export const App: React.FC = () => {
       onNetEvent: (evt, fromUserId) => {
         engineRef.current?.receiveNetEvent(evt, fromUserId);
       },
+      onClockOffsetChange: (offsetMs) => {
+        engineRef.current?.setClockOffset(offsetMs);
+      },
     });
     roomRef.current = roomClient;
 
@@ -140,10 +152,10 @@ export const App: React.FC = () => {
     localStorage.setItem(NICKNAME_STORAGE_KEY, nickname);
     localStorage.setItem(COLOR_STORAGE_KEY, color);
     engineRef.current?.setLobbyPreview(nickname, color);
-    if (roomStatus.connected) {
+    if (roomStatus.status !== 'idle') {
       roomRef.current?.updateLocalProfile(nickname, color);
     }
-  }, [nickname, color, roomStatus.connected]);
+  }, [nickname, color, roomStatus.status]);
 
   const handleCreateRoom = useCallback(() => {
     engineRef.current?.audio.unlock();
@@ -162,6 +174,11 @@ export const App: React.FC = () => {
     [nickname, color]
   );
 
+  const handleRetryJoin = useCallback(() => {
+    engineRef.current?.audio.unlock();
+    void roomRef.current?.retry();
+  }, []);
+
   const handleLeaveRoom = useCallback(() => {
     setIsSolo(false);
     void roomRef.current?.leave(true);
@@ -175,12 +192,12 @@ export const App: React.FC = () => {
   }, []);
 
   const handleStartSoloMode = useCallback(() => {
-    if (roomStatus.connected) {
+    if (roomStatus.status !== 'idle') {
       void roomRef.current?.leave(true);
     }
     setIsSolo(true);
     engineRef.current?.startSoloMatch(nickname, color, 5);
-  }, [nickname, color, roomStatus.connected]);
+  }, [nickname, color, roomStatus.status]);
 
   const handlePlayAgain = useCallback(() => {
     if (isSolo) {
@@ -254,6 +271,7 @@ export const App: React.FC = () => {
           onJoinCodeInputChange={setJoinCodeInput}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
+          onRetryJoin={handleRetryJoin}
           onLeaveRoom={handleLeaveRoom}
           onStartMultiplayerMatch={handleStartMultiplayerMatch}
           onStartSoloMode={handleStartSoloMode}

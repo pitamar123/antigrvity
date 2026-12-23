@@ -96,6 +96,7 @@ export class RemoteInterpolator {
       superBoost: b.pose.superBoost,
       shield: b.pose.shield,
       alive: b.pose.alive,
+      damage: b.pose.damage ?? 0,
     };
   }
 }

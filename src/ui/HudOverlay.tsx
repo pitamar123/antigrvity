@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { POWERUP_META } from '../game/constants';
+import { getDamageColor } from '../game/craft';
 import type { HudSnapshot, PowerUpType } from '../types/game';
 
 interface HudOverlayProps {
@@ -40,25 +41,41 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onExitMatch,
 }) => {
   const heldMeta = hud.heldPowerUp ? POWERUP_META[hud.heldPowerUp] : null;
+  const dmgColor = getDamageColor(hud.damage);
+  const dangerDamage = hud.damage >= 100;
 
   return (
     <div className="safe-pad pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
       {/* Top Bar */}
-      <div className="flex items-start justify-between gap-4">
-        {/* Top-Left: Alive Count & Mode */}
+      <div className="flex items-start justify-between gap-2 sm:gap-4">
+        {/* Top-Left: Alive Count, Mobile Damage %, & Mode */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2.5 rounded-xl border border-white/15 bg-[#120b28]/72 px-3.5 py-2 backdrop-blur-md">
+          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#120b28]/72 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
             <Users className="h-4 w-4 text-cyan-300" />
             <div className="font-display text-sm font-bold text-white">
               {hud.aliveCount}
               <span className="text-white/45"> / {hud.totalCount}</span>
             </div>
-            <span className="text-[11px] font-semibold tracking-wider text-white/60 uppercase">
+            <span className="hidden text-[11px] font-semibold tracking-wider text-white/60 uppercase sm:inline">
               Alive
             </span>
           </div>
 
-          <div className="hidden rounded-xl border border-white/12 bg-[#120b28]/65 px-3 py-2 text-xs font-semibold sm:block tracking-wider text-amber-200 uppercase backdrop-blur-md">
+          {/* Mobile Smash Damage % Pill (always visible without crowding thumb controls) */}
+          {touch && hud.localAlive && (
+            <div
+              className={`flex items-baseline gap-1 rounded-xl border bg-[#120b28]/80 px-3 py-1.5 backdrop-blur-md ${
+                dangerDamage ? 'animate-pulse border-rose-400/70 shadow-[0_0_16px_rgba(255,51,85,0.45)]' : 'border-white/15'
+              }`}
+            >
+              <span className="font-display text-lg font-black leading-none" style={{ color: dmgColor }}>
+                {hud.damage}%
+              </span>
+              <span className="text-[9px] font-bold tracking-wider text-white/55 uppercase">KB</span>
+            </div>
+          )}
+
+          <div className="hidden rounded-xl border border-white/12 bg-[#120b28]/65 px-3 py-2 text-xs font-semibold tracking-wider text-amber-200 uppercase backdrop-blur-md sm:block">
             {modeLabel}
           </div>
         </div>
@@ -86,11 +103,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
 
           {/* Kill / Elimination Feed */}
-          <div className="flex flex-col items-end gap-1.5">
+          <div className="mt-6 flex flex-col items-end gap-1 sm:mt-0 sm:gap-1.5">
             {hud.killFeed.map((evt) => (
               <div
                 key={evt.id}
-                className="animate-slide-in flex max-w-[60vw] items-center gap-1.5 rounded-lg border border-white/10 bg-[#120b28]/75 px-2.5 py-1 text-[11px] backdrop-blur-md sm:px-3 sm:py-1.5 sm:text-xs"
+                className="animate-slide-in flex max-w-[58vw] items-center gap-1.5 rounded-lg border border-white/10 bg-[#120b28]/75 px-2.5 py-1 text-[11px] backdrop-blur-md sm:px-3 sm:py-1.5 sm:text-xs"
               >
                 {evt.killerName ? (
                   <>
@@ -118,9 +135,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
       {/* Top-Center Shrink Warning Banner */}
       {hud.shrinkWarningText && hud.phase === 'playing' && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 sm:top-6">
-          <div className="flex animate-pulse items-center gap-2 rounded-full border border-amber-400/60 bg-gradient-to-r from-amber-500/30 via-rose-500/35 to-amber-500/30 px-4 py-1.5 text-xs font-extrabold tracking-widest text-amber-100 uppercase shadow-[0_0_24px_rgba(255,107,53,0.45)] backdrop-blur-md">
-            <AlertTriangle className="h-4 w-4 text-amber-300" />
+        <div className="fixed top-[4.25rem] left-1/2 -translate-x-1/2 sm:top-6">
+          <div className="flex animate-pulse items-center gap-2 rounded-full border border-amber-400/60 bg-gradient-to-r from-amber-500/30 via-rose-500/35 to-amber-500/30 px-3.5 py-1 text-[11px] font-extrabold whitespace-nowrap tracking-widest text-amber-100 uppercase shadow-[0_0_24px_rgba(255,107,53,0.45)] backdrop-blur-md sm:px-4 sm:py-1.5 sm:text-xs">
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-300 sm:h-4 sm:w-4" />
             {hud.shrinkWarningText}
           </div>
         </div>
@@ -140,7 +157,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
 
         {/* Bottom-Center: Active Controls HUD or Spectator Banner */}
-        <div className="mx-auto flex w-full max-w-md flex-col items-center gap-2.5 md:mx-0">
+        <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-2.5 md:mx-0">
           {hud.localAlive ? (
             <>
               {/* Active Timed Buff Pills */}
@@ -148,7 +165,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 <div
                   className={
                     touch
-                      ? 'fixed top-[6.25rem] left-1/2 flex -translate-x-1/2 items-center gap-2'
+                      ? 'fixed top-[6.5rem] left-1/2 flex -translate-x-1/2 items-center gap-2'
                       : 'flex items-center gap-2'
                   }
                 >
@@ -172,6 +189,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   touch ? 'hidden' : 'flex'
                 }`}
               >
+                {/* Smash-Style Knockback Damage % Readout */}
+                <div
+                  className={`flex h-12 min-w-[82px] shrink-0 flex-col items-center justify-center rounded-xl border px-2.5 ${
+                    dangerDamage
+                      ? 'animate-pulse border-rose-400/70 bg-rose-500/20 shadow-[0_0_18px_rgba(255,51,85,0.4)]'
+                      : 'border-white/12 bg-white/5'
+                  }`}
+                >
+                  <div
+                    className="font-display text-2xl leading-none font-black tracking-tight"
+                    style={{ color: dmgColor }}
+                  >
+                    {hud.damage}%
+                  </div>
+                  <div className="mt-0.5 text-[9px] font-bold tracking-widest text-white/55 uppercase">
+                    Knockback
+                  </div>
+                </div>
+
                 {/* Boost Stamina Bar */}
                 <div className="flex-1">
                   <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold tracking-wider uppercase">
@@ -239,7 +275,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     Eliminated — Spectating
                   </div>
                   <div className="text-xs text-white/75">
-                    Camera: <span className="font-semibold text-white">{hud.spectatingName ? `Following ${hud.spectatingName}` : 'Arena Overview'}</span>
+                    Camera:{' '}
+                    <span className="font-semibold text-white">
+                      {hud.spectatingName ? `Following ${hud.spectatingName}` : 'Arena Overview'}
+                    </span>
                   </div>
                 </div>
               </div>

@@ -28,8 +28,10 @@ import {
   MAX_ACTIVE_POWERUPS,
   POSE_BROADCAST_INTERVAL_MS,
   POWERUP_META,
+  POWERUP_PICKUP_RADIUS,
   POWERUP_SPAWN_INTERVAL_MS,
   SHIELD_DURATION_MS,
+  SHOCKWAVE_DAMAGE,
   SHOCKWAVE_FORCE,
   SHOCKWAVE_RADIUS,
   SHRINK_INITIAL_DELAY_MS,
@@ -41,10 +43,12 @@ import { HoverCraftRig } from './craft';
 import { InputController } from './input';
 import { ParticleSystem } from './particles';
 import {
+  applySmashHit,
   createCraftKinematics,
   isShieldActive,
   isSuperBoostActive,
-  resolveCraftCollision,
+  resolveCollisionOnVictim,
+  resolveSoloPairCollision,
   stepCraftKinematics,
 } from './physics';
 import { SkyboxEnvironment } from './skybox';
@@ -92,6 +96,8 @@ export class SkycrashEngine {
   private lastHudEmit = 0;
   private lastPoseBroadcast = 0;
   private lastLocalRemoteHitAt = new Map<string, number>();
+  private pendingOrbClaims = new Map<string, number>();
+  private clockOffsetMs = 0;
 
   // Mode & Match State
   private mode: 'lobby' | 'solo' | 'multiplayer' = 'lobby';
@@ -220,6 +226,16 @@ export class SkycrashEngine {
     return this.quality;
   }
 
+  public setClockOffset(offsetMs: number): void {
+    this.clockOffsetMs = offsetMs;
+  }
+
+  private epochNow(): number {
+    return this.mode === 'multiplayer' && !this.isHost
+      ? Date.now() + this.clockOffsetMs
+      : Date.now();
+  }
+
   /** Quality tiers: high = full effects, medium = cheaper pixels/shadows/no point lights, low = no bloom/shadows. */
   private applyQuality(tier: QualityTier): void {
     this.quality = tier;
@@ -342,7 +358,7 @@ export class SkycrashEngine {
     this.lastCountdownBeep = -1;
     this.currentShrinkRing = ARENA_RINGS;
     this.nextShrinkAtEpoch = this.matchStartEpoch + SHRINK_INITIAL_DELAY_MS;
-    this.nextPowerUpAtEpoch = this.matchStartEpoch + 3500;
+    this.nextPowerUpAtEpoch = this.matchStartEpoch + 2000;
     this.shrinkWarningText = null;
     this.killFeed = [];
     this.eliminatedOrder = [];
@@ -385,13 +401,14 @@ export class SkycrashEngine {
       this.arena.reset();
       this.interpolator.clear();
       this.lastLocalRemoteHitAt.clear();
+      this.pendingOrbClaims.clear();
 
       this.setupRoundActors(players, matchState.spawnOrder, true);
       this.matchStartEpoch = matchState.matchStartEpoch;
       this.lastCountdownBeep = -1;
       this.currentShrinkRing = matchState.shrinkRingIndex;
       this.nextShrinkAtEpoch = matchState.matchStartEpoch + SHRINK_INITIAL_DELAY_MS;
-      this.nextPowerUpAtEpoch = matchState.matchStartEpoch + 3500;
+      this.nextPowerUpAtEpoch = matchState.matchStartEpoch + 2000;
       this.shrinkWarningText = null;
       this.killFeed = [];
       this.eliminatedOrder = [...matchState.eliminatedIds];
@@ -456,24 +473,47 @@ export class SkycrashEngine {
     if (event.kind === 'impulse') {
       if (event.targetId === this.localPlayerId) {
         const local = this.crafts.get(this.localPlayerId);
-        if (local && local.alive && !isShieldActive(local, nowPerf)) {
-          local.vx += event.ix;
-          local.vz += event.iz;
-          local.lastHitBy = event.fromId;
-          local.lastHitAt = nowPerf;
-          this.shakeTrauma = Math.min(1, this.shakeTrauma + Math.min(0.85, event.intensity * 0.65));
-          this.audio.playCollision(event.intensity);
-          const attackerColor = this.profiles.get(event.fromId)?.color ?? '#ffffff';
-          const localColor = this.profiles.get(this.localPlayerId)?.color ?? '#00f5ff';
-          this.particles.emitCollisionSparks(local.x, local.y, local.z, localColor, attackerColor, event.intensity);
+        if (local && local.alive) {
+          const mag = Math.hypot(event.ix, event.iz);
+          if (mag > 0.01) {
+            const hit = applySmashHit(
+              local,
+              event.ix,
+              event.iz,
+              mag,
+              event.damage ?? 10,
+              event.fromId,
+              nowPerf
+            );
+            const attackerColor = this.profiles.get(event.fromId)?.color ?? '#ffffff';
+            const localColor = this.profiles.get(this.localPlayerId)?.color ?? '#00f5ff';
+            if (hit.blocked) {
+              this.audio.playShieldActivate();
+              this.particles.emitCollisionSparks(local.x, local.y, local.z, '#00ffa6', attackerColor, 0.9);
+            } else {
+              this.shakeTrauma = Math.min(1, this.shakeTrauma + Math.min(0.9, event.intensity * 0.65));
+              this.audio.playCollision(event.intensity);
+              this.particles.emitCollisionSparks(local.x, local.y, local.z, localColor, attackerColor, event.intensity);
+            }
+          }
         }
       }
     } else if (event.kind === 'shockwave_fx') {
-      this.particles.spawnShockwaveRing(event.x, event.y, event.z, '#00f5ff', SHOCKWAVE_RADIUS);
+      const radius = event.radius || SHOCKWAVE_RADIUS;
+      this.particles.spawnShockwaveRing(event.x, event.y, event.z, '#00f5ff', radius);
+      this.particles.spawnShockwaveRing(event.x, event.y + 0.15, event.z, '#ffffff', radius * 0.65);
       this.audio.playShockwave();
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
+
+      // Apply authoritative radial Shockwave hit to local craft if in range
+      if (event.fromId !== this.localPlayerId) {
+        const local = this.crafts.get(this.localPlayerId);
+        if (local && local.alive) {
+          this.applyShockwaveToCraft(local, event.fromId, event.x, event.z, radius, nowPerf);
+        }
+      }
     } else if (event.kind === 'pickup_claim') {
-      // Host validates and removes orb from shared state
+      // Host validates and grants the orb exclusively to the first claimant
       if (this.isHost && this.sharedMatchState) {
         const idx = this.sharedMatchState.powerUps.findIndex((o) => o.id === event.orbId);
         if (idx !== -1) {
@@ -481,6 +521,22 @@ export class SkycrashEngine {
           this.particles.emitPickupBurst(orb.x, 1.1, orb.z, POWERUP_META[orb.type].color);
           const nextOrbs = this.sharedMatchState.powerUps.filter((o) => o.id !== event.orbId);
           this.publishHostState({ ...this.sharedMatchState, powerUps: nextOrbs });
+          this.callbacks.onSendEvent({
+            kind: 'pickup_granted',
+            orbId: orb.id,
+            type: orb.type,
+            playerId: event.playerId,
+          });
+        }
+      }
+    } else if (event.kind === 'pickup_granted') {
+      this.pendingOrbClaims.delete(event.orbId);
+      if (event.playerId === this.localPlayerId) {
+        const local = this.crafts.get(this.localPlayerId);
+        if (local && local.alive && !local.heldPowerUp) {
+          local.heldPowerUp = event.type;
+          this.audio.playPowerUpPickup();
+          this.particles.emitPickupBurst(local.x, local.y + 0.4, local.z, POWERUP_META[event.type].color);
         }
       }
     } else if (event.kind === 'eliminated') {
@@ -542,7 +598,7 @@ export class SkycrashEngine {
       const craft = createCraftKinematics(id, sp.x, sp.z, sp.yaw);
       this.crafts.set(id, craft);
 
-      const rig = new HoverCraftRig(profile.nickname, profile.color, Boolean(profile.isHost));
+      const rig = new HoverCraftRig(profile.nickname, profile.color, Boolean(profile.isHost), true);
       rig.setNametagVisible(id !== this.localPlayerId);
       rig.updateVisuals({
         x: craft.x,
@@ -663,12 +719,13 @@ export class SkycrashEngine {
     this.elapsedSec += rawDt;
 
     this.accumulator += rawDt;
+    const syncedEpoch = this.epochNow();
     while (this.accumulator >= FIXED_DT) {
-      this.fixedUpdate(FIXED_DT, nowPerf, Date.now());
+      this.fixedUpdate(FIXED_DT, nowPerf, syncedEpoch);
       this.accumulator -= FIXED_DT;
     }
 
-    this.renderUpdate(rawDt, nowPerf, Date.now());
+    this.renderUpdate(rawDt, nowPerf, syncedEpoch);
     if (this.quality === 'low') {
       // Skip post-processing entirely (tone mapping is applied by the renderer directly)
       this.renderer.render(this.scene, this.camera);
@@ -752,13 +809,17 @@ export class SkycrashEngine {
           for (let j = i + 1; j < allCrafts.length; j++) {
             const a = allCrafts[i];
             const b = allCrafts[j];
-            const col = resolveCraftCollision(a, b, nowPerf, true, true);
+            const col = resolveSoloPairCollision(a, b, nowPerf);
             if (col.occurred) {
-              const colorA = this.profiles.get(a.id)?.color ?? '#00f5ff';
+              const colorA = col.shieldClang ? '#00ffa6' : (this.profiles.get(a.id)?.color ?? '#00f5ff');
               const colorB = this.profiles.get(b.id)?.color ?? '#ff6b35';
               this.particles.emitCollisionSparks(col.midX, col.midY, col.midZ, colorA, colorB, col.intensity);
               if (a.id === this.localPlayerId || b.id === this.localPlayerId) {
-                this.audio.playCollision(col.intensity);
+                if (col.shieldClang) {
+                  this.audio.playShieldActivate();
+                } else {
+                  this.audio.playCollision(col.intensity);
+                }
                 this.shakeTrauma = Math.min(1, this.shakeTrauma + col.intensity * 0.65);
               }
             }
@@ -770,7 +831,7 @@ export class SkycrashEngine {
       if (allowControls) {
         for (const craft of allCrafts) {
           if (!craft.alive || craft.heldPowerUp) continue;
-          this.checkPowerUpPickup(craft);
+          this.checkPowerUpPickup(craft, nowPerf);
         }
       }
 
@@ -797,42 +858,40 @@ export class SkycrashEngine {
           craft.superBoostUntil = sampled.superBoost ? nowPerf + 200 : 0;
           craft.shieldUntil = sampled.shield ? nowPerf + 200 : 0;
           craft.alive = sampled.alive && !this.eliminatedOrder.includes(id);
+          craft.damage = sampled.damage ?? craft.damage;
         }
       }
 
-      // Local vs Remote collisions (local applies impulse to self & sends impulse to remote!)
+      // Victim-centric multiplayer collisions: each client resolves hits onto its own craft cleanly
       if (allowControls && localCraft && localCraft.alive) {
         for (const [otherId, other] of this.crafts.entries()) {
           if (otherId === this.localPlayerId || !other.alive) continue;
-          const col = resolveCraftCollision(localCraft, other, nowPerf, true, false);
-          if (col.occurred) {
-            const lastHit = this.lastLocalRemoteHitAt.get(otherId) ?? 0;
-            if (nowPerf - lastHit > 110) {
-              this.lastLocalRemoteHitAt.set(otherId, nowPerf);
-              const colorA = this.profiles.get(this.localPlayerId)?.color ?? '#00f5ff';
-              const colorB = this.profiles.get(otherId)?.color ?? '#ff6b35';
-              this.particles.emitCollisionSparks(col.midX, col.midY, col.midZ, colorA, colorB, col.intensity);
-              this.audio.playCollision(col.intensity);
-              this.shakeTrauma = Math.min(1, this.shakeTrauma + col.intensity * 0.65);
+          const lastHit = this.lastLocalRemoteHitAt.get(otherId) ?? 0;
+          if (nowPerf - lastHit <= 120) continue;
 
-              if (Math.hypot(col.impulseOnB.ix, col.impulseOnB.iz) > 0.2) {
-                this.callbacks.onSendEvent({
-                  kind: 'impulse',
-                  targetId: otherId,
-                  fromId: this.localPlayerId,
-                  ix: col.impulseOnB.ix,
-                  iz: col.impulseOnB.iz,
-                  intensity: col.intensity,
-                  source: 'ram',
-                });
-              }
+          const col = resolveCollisionOnVictim(localCraft, other, nowPerf);
+          if (col.occurred) {
+            this.lastLocalRemoteHitAt.set(otherId, nowPerf);
+            const shieldEvent = col.blockedByShield || col.reflectedByAttackerShield;
+            const colorA = shieldEvent
+              ? '#00ffa6'
+              : (this.profiles.get(this.localPlayerId)?.color ?? '#00f5ff');
+            const colorB = this.profiles.get(otherId)?.color ?? '#ff6b35';
+            this.particles.emitCollisionSparks(col.midX, col.midY, col.midZ, colorA, colorB, col.intensity);
+            if (shieldEvent) {
+              this.audio.playShieldActivate();
+            } else {
+              this.audio.playCollision(col.intensity);
+            }
+            if (!col.blockedByShield) {
+              this.shakeTrauma = Math.min(1, this.shakeTrauma + col.intensity * 0.65);
             }
           }
         }
 
         // Local power-up pickup check
         if (!localCraft.heldPowerUp) {
-          this.checkPowerUpPickup(localCraft);
+          this.checkPowerUpPickup(localCraft, nowPerf);
         }
       }
 
@@ -854,12 +913,55 @@ export class SkycrashEngine {
           superBoost: isSuperBoostActive(localCraft, nowPerf),
           shield: isShieldActive(localCraft, nowPerf),
           alive: localCraft.alive,
+          damage: Math.round(localCraft.damage),
         });
       }
 
       // Multiplayer Host director (shrinking tiles & power-up spawns)
       if (this.isHost && this.phase === 'playing' && this.sharedMatchState) {
         this.updateMultiplayerHostDirector(nowEpoch);
+      }
+    }
+  }
+
+  private applyShockwaveToCraft(
+    target: CraftKinematics,
+    fromId: string,
+    originX: number,
+    originZ: number,
+    radius: number,
+    nowPerf: number
+  ): void {
+    const dx = target.x - originX;
+    const dz = target.z - originZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist > radius || dist < 0.001) return;
+
+    const falloff = 1 - (dist / radius) * 0.45;
+    const baseForce = SHOCKWAVE_FORCE * falloff;
+    const rawDamage = Math.round(SHOCKWAVE_DAMAGE * (0.65 + 0.35 * falloff));
+    const hit = applySmashHit(
+      target,
+      dx / dist,
+      dz / dist,
+      baseForce,
+      rawDamage,
+      fromId,
+      nowPerf,
+      5.5 * falloff
+    );
+
+    if (hit.blocked) {
+      this.particles.emitCollisionSparks(target.x, target.y, target.z, '#00ffa6', '#00f5ff', 1.0);
+      if (target.id === this.localPlayerId) {
+        this.audio.playShieldActivate();
+      }
+    } else {
+      const targetColor = this.profiles.get(target.id)?.color ?? '#ffffff';
+      this.particles.emitCollisionSparks(target.x, target.y, target.z, '#00f5ff', targetColor, 1.35);
+      if (target.id === this.localPlayerId) {
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.85);
+        this.audio.playCollision(1.3);
       }
     }
   }
@@ -872,101 +974,90 @@ export class SkycrashEngine {
     if (type === 'super_boost') {
       craft.stamina = 100;
       craft.superBoostUntil = nowPerf + SUPER_BOOST_DURATION_MS;
+      craft.knockbackUntil = 0; // Break out of knockback hitstun immediately
+      // Instant forward launch surge so Overdrive feels explosive on activation
+      const fx = -Math.sin(craft.yaw);
+      const fz = -Math.cos(craft.yaw);
+      craft.vx += fx * 12;
+      craft.vz += fz * 12;
+      this.particles.emitPickupBurst(craft.x, craft.y + 0.3, craft.z, '#ffd000');
+      this.particles.spawnShockwaveRing(craft.x, craft.y, craft.z, '#ffd000', 4.5);
       if (craft.id === this.localPlayerId) {
         this.audio.playPowerUpPickup();
-        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.35);
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.42);
       }
     } else if (type === 'shield') {
       craft.shieldUntil = nowPerf + SHIELD_DURATION_MS;
+      // Clutch stabilization: cancels knockback slide so Shield can save you at the edge
+      craft.knockbackUntil = 0;
+      craft.vx *= 0.35;
+      craft.vz *= 0.35;
+      this.particles.spawnShockwaveRing(craft.x, craft.y, craft.z, '#00ffa6', 4.0);
       if (craft.id === this.localPlayerId) {
         this.audio.playShieldActivate();
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.25);
       }
     } else if (type === 'shockwave') {
+      craft.knockbackUntil = 0;
       this.particles.spawnShockwaveRing(craft.x, craft.y, craft.z, '#00f5ff', SHOCKWAVE_RADIUS);
+      this.particles.spawnShockwaveRing(craft.x, craft.y + 0.15, craft.z, '#ffffff', SHOCKWAVE_RADIUS * 0.65);
+      this.particles.emitPickupBurst(craft.x, craft.y + 0.3, craft.z, '#00f5ff');
+
       if (craft.id === this.localPlayerId) {
         this.audio.playShockwave();
-        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.65);
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.72);
         if (this.mode === 'multiplayer') {
+          // Broadcast to all peers; every peer within radius applies the Smash-scaled blast locally
           this.callbacks.onSendEvent({
             kind: 'shockwave_fx',
             fromId: craft.id,
             x: craft.x,
             y: craft.y,
             z: craft.z,
+            radius: SHOCKWAVE_RADIUS,
           });
         }
       }
 
-      // Blast nearby crafts outward
-      for (const other of this.crafts.values()) {
-        if (other.id === craft.id || !other.alive) continue;
-        const dx = other.x - craft.x;
-        const dz = other.z - craft.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > SHOCKWAVE_RADIUS || dist < 0.001) continue;
-
-        const falloff = 1 - (dist / SHOCKWAVE_RADIUS) * 0.55;
-        const force = SHOCKWAVE_FORCE * falloff;
-        const ix = (dx / dist) * force;
-        const iz = (dz / dist) * force;
-
-        if (this.mode === 'solo') {
-          if (!isShieldActive(other, nowPerf)) {
-            other.vx += ix;
-            other.vz += iz;
-            other.lastHitBy = craft.id;
-            other.lastHitAt = nowPerf;
-            if (other.id === this.localPlayerId) {
-              this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.7);
-              this.audio.playShockwave();
-            }
-          }
-        } else if (craft.id === this.localPlayerId) {
-          this.callbacks.onSendEvent({
-            kind: 'impulse',
-            targetId: other.id,
-            fromId: craft.id,
-            ix,
-            iz,
-            intensity: 1.25,
-            source: 'shockwave',
-          });
+      if (this.mode === 'solo') {
+        for (const other of this.crafts.values()) {
+          if (other.id === craft.id || !other.alive) continue;
+          this.applyShockwaveToCraft(other, craft.id, craft.x, craft.z, SHOCKWAVE_RADIUS, nowPerf);
         }
       }
     }
   }
 
-  private checkPowerUpPickup(craft: CraftKinematics): void {
+  private checkPowerUpPickup(craft: CraftKinematics, nowPerf: number): void {
     for (let i = 0; i < this.activeOrbs.length; i++) {
       const orb = this.activeOrbs[i];
       const d = Math.hypot(craft.x - orb.x, craft.z - orb.z);
-      if (d < 2.05) {
-        craft.heldPowerUp = orb.type;
-        this.particles.emitPickupBurst(orb.x, 1.1, orb.z, POWERUP_META[orb.type].color);
-        if (craft.id === this.localPlayerId) {
-          this.audio.playPowerUpPickup();
-        }
-
-        if (this.mode === 'solo') {
+      if (d < POWERUP_PICKUP_RADIUS) {
+        if (this.mode === 'solo' || this.isHost) {
+          craft.heldPowerUp = orb.type;
+          this.particles.emitPickupBurst(orb.x, 1.1, orb.z, POWERUP_META[orb.type].color);
+          if (craft.id === this.localPlayerId) {
+            this.audio.playPowerUpPickup();
+          }
           const remaining = this.activeOrbs.filter((o) => o.id !== orb.id);
           this.syncOrbVisuals(remaining);
-        } else {
-          // Optimistically remove visually & tell host
-          const remaining = this.activeOrbs.filter((o) => o.id !== orb.id);
-          this.syncOrbVisuals(remaining);
-          if (this.isHost && this.sharedMatchState) {
+          if (this.mode === 'multiplayer' && this.sharedMatchState) {
             this.publishHostState({
               ...this.sharedMatchState,
               powerUps: this.sharedMatchState.powerUps.filter((o) => o.id !== orb.id),
             });
-          } else {
-            this.callbacks.onSendEvent({
-              kind: 'pickup_claim',
-              orbId: orb.id,
-              type: orb.type,
-              playerId: craft.id,
-            });
           }
+        } else {
+          // Non-host sends authoritative claim to host (deduped for 600ms)
+          const prevClaim = this.pendingOrbClaims.get(orb.id);
+          if (prevClaim && nowPerf - prevClaim < 600) continue;
+          this.pendingOrbClaims.set(orb.id, nowPerf);
+          this.callbacks.onSendEvent({
+            kind: 'pickup_claim',
+            orbId: orb.id,
+            type: orb.type,
+            playerId: craft.id,
+          });
         }
         return;
       }
@@ -1308,6 +1399,7 @@ export class SkycrashEngine {
 
       const superBoost = isSuperBoostActive(craft, nowPerf);
       const shield = isShieldActive(craft, nowPerf);
+      rig.setDamage(craft.damage);
       rig.updateVisuals({
         x: craft.x,
         y: craft.y,
@@ -1418,7 +1510,7 @@ export class SkycrashEngine {
 
   private emitHudNow(): void {
     const nowPerf = performance.now();
-    const nowEpoch = Date.now();
+    const nowEpoch = this.epochNow();
     const local = this.crafts.get(this.localPlayerId);
     const allCrafts = Array.from(this.crafts.values());
     const aliveCount = allCrafts.filter((c) => c.alive).length;
@@ -1434,6 +1526,7 @@ export class SkycrashEngine {
       phase: this.phase,
       countdownValue,
       stamina: local ? local.stamina : 0,
+      damage: local ? Math.round(local.damage) : 0,
       boosting: local ? local.boosting : false,
       heldPowerUp: local ? local.heldPowerUp : null,
       superBoostRemaining: local ? Math.max(0, (local.superBoostUntil - nowPerf) / 1000) : 0,

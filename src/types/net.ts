@@ -4,6 +4,7 @@ export interface UserProfilePayload {
   nickname: string;
   color: string;
   joinedAt: number;
+  isCreator?: boolean;
 }
 
 export interface TileScheduleEntry {
@@ -44,6 +45,7 @@ export interface PosePacket {
   superBoost: boolean;
   shield: boolean;
   alive: boolean;
+  damage: number;
 }
 
 export type GameNetEvent =
@@ -54,6 +56,7 @@ export type GameNetEvent =
       ix: number;
       iz: number;
       intensity: number;
+      damage?: number;
       source: 'ram' | 'shockwave';
     }
   | {
@@ -62,6 +65,7 @@ export type GameNetEvent =
       x: number;
       y: number;
       z: number;
+      radius: number;
     }
   | {
       kind: 'pickup_claim';
@@ -70,17 +74,40 @@ export type GameNetEvent =
       playerId: string;
     }
   | {
+      kind: 'pickup_granted';
+      orbId: string;
+      type: PowerUpType;
+      playerId: string;
+    }
+  | {
       kind: 'eliminated';
       victimId: string;
       killerId: string | null;
+    }
+  | {
+      kind: 'clock_ping';
+      targetId: string;
+      seq: number;
+      clientSentMs: number;
+    }
+  | {
+      kind: 'clock_pong';
+      targetId: string;
+      seq: number;
+      clientSentMs: number;
+      hostNowMs: number;
     };
 
+export type RoomConnectionStatus = 'idle' | 'connecting' | 'searching' | 'connected';
+
 export interface RoomStatusSnapshot {
+  status: RoomConnectionStatus;
   connected: boolean;
   roomCode: string | null;
   selfId: string | null;
   hostId: string | null;
   isHost: boolean;
+  isCreator: boolean;
   players: Array<{
     id: string;
     nickname: string;
@@ -88,6 +115,12 @@ export interface RoomStatusSnapshot {
     joinedAt: number;
     isHost: boolean;
   }>;
+  relaysConnected: number;
+  relaysTotal: number;
+  searchElapsedSec: number;
+  searchTimedOut: boolean;
+  peerFailures: number;
+  clockSkewCorrectedMs: number;
   error: string | null;
   matchState: SharedMatchState | null;
 }

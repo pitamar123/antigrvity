@@ -25,8 +25,10 @@ export interface CraftKinematics {
   pitch: number;
   roll: number;
   stamina: number; // 0..100
+  damage: number; // Smash-style knockback % (0..999)
+  knockbackUntil: number; // performance.now() ms until heavy knockback hitstun fades
   boosting: boolean;
-  superBoostUntil: number; // performance.now() or epoch ms
+  superBoostUntil: number; // performance.now() ms
   shieldUntil: number;
   heldPowerUp: PowerUpType | null;
   alive: boolean;
@@ -70,6 +72,7 @@ export interface HudSnapshot {
   phase: MatchPhase;
   countdownValue: number; // 3, 2, 1, 0 (GO)
   stamina: number;
+  damage: number; // local player's Smash damage %
   boosting: boolean;
   heldPowerUp: PowerUpType | null;
   superBoostRemaining: number; // seconds

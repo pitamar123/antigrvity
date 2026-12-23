@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { CRAFT_HOVER_HEIGHT } from './constants';
 
+export function getDamageColor(damage: number): string {
+  if (damage >= 120) return '#ff3355';
+  if (damage >= 75) return '#ff7b29';
+  if (damage >= 35) return '#ffd000';
+  return '#ffffff';
+}
+
 export class HoverCraftRig {
   public readonly root = new THREE.Group();
   public readonly body = new THREE.Group();
@@ -13,14 +20,22 @@ export class HoverCraftRig {
   private superAuraMesh: THREE.Mesh;
   private underGlowLight: THREE.PointLight;
   private nametagSprite: THREE.Sprite;
+  private nametagCanvas: HTMLCanvasElement;
+  private nametagCtx: CanvasRenderingContext2D;
+  private nametagTex: THREE.CanvasTexture;
   private bobSeed: number;
 
   public colorHex: string;
   public nickname: string;
+  private isHost: boolean;
+  private showDamage: boolean;
+  private lastDrawnDamage = -1;
 
-  constructor(nickname: string, colorHex: string, isHost = false) {
+  constructor(nickname: string, colorHex: string, isHost = false, showDamage = false) {
     this.nickname = nickname;
     this.colorHex = colorHex;
+    this.isHost = isHost;
+    this.showDamage = showDamage;
     this.bobSeed = Math.random() * Math.PI * 2;
 
     const neonColor = new THREE.Color(colorHex);
@@ -150,11 +165,11 @@ export class HoverCraftRig {
     this.body.add(this.underGlowLight);
 
     // Shield energy dome (hidden until active)
-    const shieldGeo = new THREE.IcosahedronGeometry(1.58, 2);
+    const shieldGeo = new THREE.IcosahedronGeometry(1.62, 2);
     const shieldMat = new THREE.MeshBasicMaterial({
       color: 0x00ffa6,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.34,
       wireframe: false,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -165,7 +180,7 @@ export class HoverCraftRig {
       new THREE.MeshBasicMaterial({
         color: 0x66ffd9,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.52,
         wireframe: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -176,11 +191,11 @@ export class HoverCraftRig {
     this.body.add(this.shieldMesh);
 
     // Super Boost overdrive golden ring aura
-    const auraGeo = new THREE.TorusGeometry(1.42, 0.06, 8, 28);
+    const auraGeo = new THREE.TorusGeometry(1.48, 0.08, 8, 28);
     const auraMat = new THREE.MeshBasicMaterial({
       color: 0xffd000,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -191,18 +206,35 @@ export class HoverCraftRig {
 
     this.root.add(this.body);
 
-    // Floating nametag sprite
-    this.nametagSprite = this.createNametagSprite(nickname, colorHex, isHost);
-    this.nametagSprite.position.set(0, 2.05, 0);
+    // Reusable floating nametag canvas + texture
+    this.nametagCanvas = document.createElement('canvas');
+    this.nametagCanvas.width = 512;
+    this.nametagCanvas.height = 128;
+    this.nametagCtx = this.nametagCanvas.getContext('2d')!;
+    this.nametagTex = new THREE.CanvasTexture(this.nametagCanvas);
+
+    const mat = new THREE.SpriteMaterial({
+      map: this.nametagTex,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.nametagSprite = new THREE.Sprite(mat);
+    this.nametagSprite.scale.set(3.6, 0.9, 1);
+    this.nametagSprite.position.set(0, 2.1, 0);
     this.root.add(this.nametagSprite);
+
+    this.redrawNametag(0);
   }
 
   public setAppearance(nickname: string, colorHex: string, isHost = false): void {
     const colorChanged = this.colorHex !== colorHex;
     const nameChanged = this.nickname !== nickname;
+    const hostChanged = this.isHost !== isHost;
 
     this.nickname = nickname;
     this.colorHex = colorHex;
+    this.isHost = isHost;
 
     if (colorChanged) {
       const c = new THREE.Color(colorHex);
@@ -212,14 +244,16 @@ export class HoverCraftRig {
       this.underGlowLight.color.copy(c);
     }
 
-    if (colorChanged || nameChanged) {
-      this.root.remove(this.nametagSprite);
-      (this.nametagSprite.material as THREE.SpriteMaterial).map?.dispose();
-      (this.nametagSprite.material as THREE.SpriteMaterial).dispose();
-      this.nametagSprite = this.createNametagSprite(nickname, colorHex, isHost);
-      this.nametagSprite.position.set(0, 2.05, 0);
-      this.root.add(this.nametagSprite);
+    if (colorChanged || nameChanged || hostChanged) {
+      this.redrawNametag(Math.max(0, this.lastDrawnDamage));
     }
+  }
+
+  public setDamage(damage: number): void {
+    if (!this.showDamage) return;
+    const rounded = Math.max(0, Math.round(damage));
+    if (rounded === this.lastDrawnDamage) return;
+    this.redrawNametag(rounded);
   }
 
   public setNametagVisible(visible: boolean): void {
@@ -231,50 +265,71 @@ export class HoverCraftRig {
     this.underGlowLight.visible = enabled;
   }
 
-  private createNametagSprite(nickname: string, colorHex: string, isHost: boolean): THREE.Sprite {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 128;
-    const ctx = canvas.getContext('2d')!;
-
+  private redrawNametag(damage: number): void {
+    this.lastDrawnDamage = damage;
+    const canvas = this.nametagCanvas;
+    const ctx = this.nametagCtx;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    const displayText = isHost ? `★ ${nickname}` : nickname;
-    ctx.font = '700 44px Outfit, system-ui, sans-serif';
-    const textWidth = Math.min(440, ctx.measureText(displayText).width);
-    const pillW = textWidth + 64;
+    const nameText = this.isHost ? `★ ${this.nickname}` : this.nickname;
+    const dmgText = this.showDamage ? `${damage}%` : '';
+
+    ctx.font = '700 40px Outfit, system-ui, sans-serif';
+    const nameW = Math.min(280, ctx.measureText(nameText).width);
+
+    let dmgW = 0;
+    if (this.showDamage) {
+      ctx.font = '800 42px Outfit, system-ui, sans-serif';
+      dmgW = ctx.measureText(dmgText).width + 26;
+    }
+
+    const totalContentW = nameW + (this.showDamage ? 18 + dmgW : 0);
+    const pillW = Math.min(490, totalContentW + 56);
     const pillH = 74;
     const px = (canvas.width - pillW) / 2;
     const py = (canvas.height - pillH) / 2;
 
     // Dark translucent pill
-    ctx.fillStyle = 'rgba(13, 10, 28, 0.78)';
+    ctx.fillStyle = 'rgba(13, 10, 28, 0.82)';
     ctx.beginPath();
     ctx.roundRect(px, py, pillW, pillH, 37);
     ctx.fill();
 
     // Neon border
-    ctx.strokeStyle = colorHex;
+    ctx.strokeStyle = this.colorHex;
     ctx.lineWidth = 4;
     ctx.stroke();
 
-    // Text
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(displayText, canvas.width / 2, canvas.height / 2 + 2, 430);
+    const cy = canvas.height / 2 + 2;
+    if (this.showDamage) {
+      const startX = (canvas.width - totalContentW) / 2;
+      ctx.font = '700 40px Outfit, system-ui, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(nameText, startX, cy, 280);
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.needsUpdate = true;
-    const mat = new THREE.SpriteMaterial({
-      map: tex,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-    });
-    const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(3.4, 0.85, 1);
-    return sprite;
+      // Smash damage badge
+      const badgeX = startX + nameW + 18;
+      const dmgColor = getDamageColor(damage);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+      ctx.beginPath();
+      ctx.roundRect(badgeX, py + 11, dmgW, pillH - 22, 18);
+      ctx.fill();
+
+      ctx.font = '800 40px Outfit, system-ui, sans-serif';
+      ctx.fillStyle = dmgColor;
+      ctx.textAlign = 'center';
+      ctx.fillText(dmgText, badgeX + dmgW / 2, cy);
+    } else {
+      ctx.font = '700 44px Outfit, system-ui, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(nameText, canvas.width / 2, cy, 430);
+    }
+
+    this.nametagTex.needsUpdate = true;
   }
 
   public updateVisuals(params: {
@@ -295,7 +350,7 @@ export class HoverCraftRig {
 
     // Hover bobbing when near ground
     const bob =
-      params.alive && params.y >= CRAFT_HOVER_HEIGHT - 0.35
+      params.alive && params.y >= CRAFT_HOVER_HEIGHT - 0.35 && params.y <= CRAFT_HOVER_HEIGHT + 0.35
         ? Math.sin(params.elapsed * 4.4 + this.bobSeed) * 0.11
         : 0;
     this.body.position.y = bob;
@@ -308,38 +363,38 @@ export class HoverCraftRig {
     // Thruster flame scaling
     const flicker = 0.85 + Math.sin(params.elapsed * 46 + this.bobSeed) * 0.22;
     const flameLen = params.superBoost
-      ? 2.25 * flicker
+      ? 2.45 * flicker
       : params.boosting
         ? 1.55 * flicker
         : 0.55 * flicker;
-    const flameRadius = params.superBoost ? 1.4 : params.boosting ? 1.15 : 0.72;
+    const flameRadius = params.superBoost ? 1.5 : params.boosting ? 1.15 : 0.72;
 
     this.thrusterLeft.scale.set(flameRadius, flameLen, flameRadius);
     this.thrusterRight.scale.set(flameRadius, flameLen, flameRadius);
     this.thrusterMat.color.set(params.superBoost ? '#ffd000' : this.colorHex);
-    this.neonMat.emissiveIntensity = params.superBoost ? 2.4 : params.boosting ? 2.0 : 1.45;
-    this.underGlowLight.intensity = params.boosting || params.superBoost ? 2.3 : 1.1;
+    this.neonMat.emissiveIntensity = params.superBoost ? 2.6 : params.boosting ? 2.0 : 1.45;
+    this.underGlowLight.intensity = params.boosting || params.superBoost ? 2.4 : 1.1;
 
     // Shield bubble animation
     this.shieldMesh.visible = params.shield;
     if (params.shield) {
-      this.shieldMesh.rotation.y = params.elapsed * 1.4;
-      this.shieldMesh.rotation.x = params.elapsed * 0.7;
-      const pulse = 1 + Math.sin(params.elapsed * 9) * 0.035;
+      this.shieldMesh.rotation.y = params.elapsed * 1.6;
+      this.shieldMesh.rotation.x = params.elapsed * 0.8;
+      const pulse = 1 + Math.sin(params.elapsed * 10) * 0.04;
       this.shieldMesh.scale.setScalar(pulse);
     }
 
     // Super boost overdrive ring
     this.superAuraMesh.visible = params.superBoost;
     if (params.superBoost) {
-      this.superAuraMesh.rotation.z = params.elapsed * 6.5;
-      const s = 1 + Math.sin(params.elapsed * 14) * 0.08;
+      this.superAuraMesh.rotation.z = params.elapsed * 7.5;
+      const s = 1 + Math.sin(params.elapsed * 14) * 0.09;
       this.superAuraMesh.scale.setScalar(s);
     }
   }
 
   public dispose(): void {
-    (this.nametagSprite.material as THREE.SpriteMaterial).map?.dispose();
+    this.nametagTex.dispose();
     (this.nametagSprite.material as THREE.SpriteMaterial).dispose();
   }
 }

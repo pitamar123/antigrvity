@@ -12,6 +12,7 @@ import {
   HIT_ATTRIBUTION_WINDOW_MS,
   LATERAL_GRIP,
   LINEAR_DRAG,
+  MAX_DAMAGE_PERCENT,
   MAX_SPEED_BOOST,
   MAX_SPEED_NORMAL,
   MAX_SPEED_SUPER_BOOST,
@@ -44,6 +45,8 @@ export function createCraftKinematics(
     pitch: 0,
     roll: 0,
     stamina: 100,
+    damage: 0,
+    knockbackUntil: 0,
     boosting: false,
     superBoostUntil: 0,
     shieldUntil: 0,
@@ -60,6 +63,79 @@ export function isSuperBoostActive(craft: CraftKinematics, nowMs: number): boole
 
 export function isShieldActive(craft: CraftKinematics, nowMs: number): boolean {
   return craft.shieldUntil > nowMs;
+}
+
+/**
+ * Smash-Bros-style knockback scaling curve:
+ * - 0%   -> 0.52x (gentle early bumps, forgiving at fresh health)
+ * - 50%  -> 1.12x (solid mid-fight hits)
+ * - 100% -> 1.72x (high launch risk near edges)
+ * - 150% -> 2.32x (explosive launches across the arena)
+ */
+export function getDamageKnockbackMultiplier(damage: number): number {
+  return 0.52 + (Math.max(0, damage) / 100) * 1.2;
+}
+
+export interface AppliedHitResult {
+  blocked: boolean;
+  damageAdded: number;
+  appliedForce: number;
+}
+
+/**
+ * Applies a Smash-style damage & knockback hit to a craft.
+ * Respects Aegis Shield (100% block) and Overdrive heavy armor (50% reduction).
+ */
+export function applySmashHit(
+  victim: CraftKinematics,
+  dirX: number,
+  dirZ: number,
+  baseForce: number,
+  rawDamage: number,
+  attackerId: string | null,
+  nowMs: number,
+  bonusLiftVy = 0
+): AppliedHitResult {
+  if (!victim.alive || isShieldActive(victim, nowMs)) {
+    return { blocked: true, damageAdded: 0, appliedForce: 0 };
+  }
+
+  const armored = isSuperBoostActive(victim, nowMs);
+  const armorScale = armored ? 0.5 : 1.0;
+
+  const damageAdded = Math.max(0, Math.round(rawDamage * armorScale));
+  victim.damage = Math.min(MAX_DAMAGE_PERCENT, victim.damage + damageAdded);
+
+  // Like Smash Bros, knockback scales off post-hit damage %
+  const scaledForce = baseForce * getDamageKnockbackMultiplier(victim.damage) * armorScale;
+  const len = Math.hypot(dirX, dirZ) || 1;
+  const nx = dirX / len;
+  const nz = dirZ / len;
+
+  victim.vx += nx * scaledForce;
+  victim.vz += nz * scaledForce;
+
+  // Big hits visibly pop the craft into the air
+  const autoLift = scaledForce >= 26 ? Math.min(8.5, (scaledForce - 22) * 0.22) : 0;
+  const lift = Math.max(autoLift, bonusLiftVy * armorScale);
+  if (lift > 0.2) {
+    victim.vy = Math.max(victim.vy, lift);
+  }
+
+  // Hitstun window keeps knockback velocity from being instantly eaten by lateral grip
+  const stunMs = Math.min(820, Math.max(180, scaledForce * 15.5));
+  victim.knockbackUntil = Math.max(victim.knockbackUntil, nowMs + stunMs);
+
+  if (attackerId && attackerId !== victim.id) {
+    victim.lastHitBy = attackerId;
+    victim.lastHitAt = nowMs;
+  }
+
+  return {
+    blocked: false,
+    damageAdded,
+    appliedForce: scaledForce,
+  };
 }
 
 export function stepCraftKinematics(
@@ -83,6 +159,8 @@ export function stepCraftKinematics(
   }
 
   const superBoost = isSuperBoostActive(craft, nowMs);
+  const inKnockback = nowMs < craft.knockbackUntil;
+
   if (superBoost) {
     craft.stamina = 100;
   }
@@ -90,7 +168,7 @@ export function stepCraftKinematics(
   const supported = arena.isSupported(craft.x, craft.z);
   const isGrounded = supported && craft.y >= CRAFT_HOVER_HEIGHT - 0.6;
 
-  // Steering
+  // Steering (reduced during heavy knockback hitstun for Smash-style DI recovery)
   let turnInput = 0;
   if (allowControls) {
     if (input.left) turnInput += 1;
@@ -99,7 +177,7 @@ export function stepCraftKinematics(
     turnInput = Math.max(-1, Math.min(1, turnInput));
   }
 
-  const turnScale = isGrounded ? 1.0 : 0.35;
+  const turnScale = !isGrounded ? 0.35 : inKnockback ? 0.55 : 1.0;
   craft.yaw += turnInput * TURN_SPEED * turnScale * dt;
 
   // Forward (-sin(yaw), -cos(yaw)) and Right (cos(yaw), -sin(yaw))
@@ -109,10 +187,10 @@ export function stepCraftKinematics(
   const rz = -Math.sin(craft.yaw);
 
   // Boost logic
-  const wantsBoost = allowControls && (input.boost || (superBoost && input.forward));
+  const wantsBoost = allowControls && (input.boost || (superBoost && !input.backward));
   let boostingNow = false;
   if (superBoost && allowControls) {
-    boostingNow = input.boost || input.forward;
+    boostingNow = !input.backward;
   } else if (wantsBoost) {
     if (craft.boosting && craft.stamina > 0.5) {
       boostingNow = true;
@@ -131,10 +209,11 @@ export function stepCraftKinematics(
   // Thrust
   let thrust = 0;
   if (allowControls && isGrounded) {
+    const controlMult = inKnockback ? 0.35 : 1.0;
     if (input.forward || boostingNow) {
-      thrust = ACCEL_FORWARD + (boostingNow ? BOOST_ACCEL_BONUS : 0) + (superBoost ? 14 : 0);
+      thrust = (ACCEL_FORWARD + (boostingNow ? BOOST_ACCEL_BONUS : 0) + (superBoost ? 22 : 0)) * controlMult;
     } else if (input.backward) {
-      thrust = -ACCEL_REVERSE;
+      thrust = -ACCEL_REVERSE * controlMult;
     }
   }
 
@@ -143,35 +222,51 @@ export function stepCraftKinematics(
 
   // Arcade drift & drag when grounded
   if (isGrounded) {
-    const vForward = craft.vx * fx + craft.vz * fz;
-    const vLateral = craft.vx * rx + craft.vz * rz;
+    if (inKnockback) {
+      // During knockback hitstun, let momentum slide cleanly across the arena without snapping to grip
+      const kbDrag = Math.exp(-1.55 * dt);
+      craft.vx *= kbDrag;
+      craft.vz *= kbDrag;
+    } else {
+      const vForward = craft.vx * fx + craft.vz * fz;
+      const vLateral = craft.vx * rx + craft.vz * rz;
 
-    const dampedForward = vForward * Math.exp(-LINEAR_DRAG * dt);
-    // Slightly looser lateral grip while boosting for exciting power-slides
-    const grip = boostingNow ? LATERAL_GRIP * 0.78 : LATERAL_GRIP;
-    const dampedLateral = vLateral * Math.exp(-grip * dt);
+      const dampedForward = vForward * Math.exp(-LINEAR_DRAG * dt);
+      // Slightly looser lateral grip while boosting for exciting power-slides
+      const grip = boostingNow ? LATERAL_GRIP * 0.78 : LATERAL_GRIP;
+      const dampedLateral = vLateral * Math.exp(-grip * dt);
 
-    craft.vx = fx * dampedForward + rx * dampedLateral;
-    craft.vz = fz * dampedForward + rz * dampedLateral;
+      craft.vx = fx * dampedForward + rx * dampedLateral;
+      craft.vz = fz * dampedForward + rz * dampedLateral;
 
-    // Soft speed cap (allows knockback impulses above cap to decay naturally)
-    const maxSpeed = superBoost
-      ? MAX_SPEED_SUPER_BOOST
-      : boostingNow
-        ? MAX_SPEED_BOOST
-        : MAX_SPEED_NORMAL;
-    const speed = Math.hypot(craft.vx, craft.vz);
-    if (speed > maxSpeed) {
-      const excessDecay = Math.exp(-3.4 * dt);
-      const targetSpeed = maxSpeed + (speed - maxSpeed) * excessDecay;
-      const scale = targetSpeed / speed;
-      craft.vx *= scale;
-      craft.vz *= scale;
+      // Soft speed cap (only applies outside knockback hitstun)
+      const maxSpeed = superBoost
+        ? MAX_SPEED_SUPER_BOOST
+        : boostingNow
+          ? MAX_SPEED_BOOST
+          : MAX_SPEED_NORMAL;
+      const speed = Math.hypot(craft.vx, craft.vz);
+      if (speed > maxSpeed) {
+        const excessDecay = Math.exp(-3.4 * dt);
+        const targetSpeed = maxSpeed + (speed - maxSpeed) * excessDecay;
+        const scale = targetSpeed / speed;
+        craft.vx *= scale;
+        craft.vz *= scale;
+      }
     }
 
-    // Hover spring to target hover height
-    craft.vy = 0;
-    craft.y += (CRAFT_HOVER_HEIGHT - craft.y) * Math.min(1, 14 * dt);
+    // Vertical arc if popped into the air by a big hit, otherwise smooth hover spring
+    if (craft.vy > 0.05 || craft.y > CRAFT_HOVER_HEIGHT + 0.08) {
+      craft.vy -= GRAVITY * dt;
+      craft.y += craft.vy * dt;
+      if (craft.y <= CRAFT_HOVER_HEIGHT) {
+        craft.y = CRAFT_HOVER_HEIGHT;
+        craft.vy = 0;
+      }
+    } else {
+      craft.vy = 0;
+      craft.y += (CRAFT_HOVER_HEIGHT - craft.y) * Math.min(1, 14 * dt);
+    }
   } else {
     // Airborne / falling off the platform
     craft.vy -= GRAVITY * dt;
@@ -210,37 +305,93 @@ export function stepCraftKinematics(
   return { eliminatedNow: false, isGrounded };
 }
 
-export interface CollisionOutcome {
+export interface VictimCollisionOutcome {
   occurred: boolean;
   midX: number;
   midY: number;
   midZ: number;
   intensity: number;
-  impulseOnA: { ix: number; iz: number };
-  impulseOnB: { ix: number; iz: number };
+  blockedByShield: boolean;
+  reflectedByAttackerShield: boolean;
+  damageAdded: number;
+  appliedForce: number;
 }
 
-export function resolveCraftCollision(
-  a: CraftKinematics,
-  b: CraftKinematics,
-  nowMs: number,
-  applyToA = true,
-  applyToB = true
-): CollisionOutcome {
-  if (!a.alive || !b.alive || Math.abs(a.y - b.y) > 2.0) {
+interface ImpactSpec {
+  dirX: number;
+  dirZ: number;
+  baseForce: number;
+  rawDamage: number;
+  reflectedByAttackerShield: boolean;
+}
+
+function computeImpactSpec(
+  victim: CraftKinematics,
+  attacker: CraftKinematics,
+  nxAttackerToVictim: number,
+  nzAttackerToVictim: number,
+  nowMs: number
+): ImpactSpec {
+  // Positive approachSpeed means attacker and victim are closing into each other
+  const relVx = attacker.vx - victim.vx;
+  const relVz = attacker.vz - victim.vz;
+  const approachSpeed = Math.max(0, relVx * nxAttackerToVictim + relVz * nzAttackerToVictim);
+  const attackerSpeed = Math.hypot(attacker.vx, attacker.vz);
+
+  // If attacker has Aegis Shield active, ramming into them triggers a violent Counter-Bounce!
+  if (isShieldActive(attacker, nowMs)) {
+    return {
+      dirX: nxAttackerToVictim,
+      dirZ: nzAttackerToVictim,
+      baseForce: 24.0 + approachSpeed * 0.45,
+      rawDamage: 15,
+      reflectedByAttackerShield: true,
+    };
+  }
+
+  const attackerSuper = isSuperBoostActive(attacker, nowMs);
+  const attackMult = attackerSuper ? 2.15 : attacker.boosting ? 1.55 : 1.0;
+
+  const baseForce = (6.2 + approachSpeed * 0.58 + attackerSpeed * 0.22) * attackMult;
+  const rawDamage = Math.min(
+    42,
+    5 + approachSpeed * 0.42 + (attackerSuper ? 18 : attacker.boosting ? 8 : 0)
+  );
+
+  return {
+    dirX: nxAttackerToVictim,
+    dirZ: nzAttackerToVictim,
+    baseForce,
+    rawDamage,
+    reflectedByAttackerShield: false,
+  };
+}
+
+/**
+ * Victim-centric collision resolution used in multiplayer so each client applies
+ * physics & Smash damage % cleanly to its own craft with zero double-impulses.
+ */
+export function resolveCollisionOnVictim(
+  victim: CraftKinematics,
+  attacker: CraftKinematics,
+  nowMs: number
+): VictimCollisionOutcome {
+  if (!victim.alive || !attacker.alive || Math.abs(victim.y - attacker.y) > 2.4) {
     return {
       occurred: false,
       midX: 0,
       midY: 0,
       midZ: 0,
       intensity: 0,
-      impulseOnA: { ix: 0, iz: 0 },
-      impulseOnB: { ix: 0, iz: 0 },
+      blockedByShield: false,
+      reflectedByAttackerShield: false,
+      damageAdded: 0,
+      appliedForce: 0,
     };
   }
 
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
+  const dx = victim.x - attacker.x;
+  const dz = victim.z - attacker.z;
   const distSq = dx * dx + dz * dz;
   const minDist = CRAFT_RADIUS * 2;
 
@@ -251,8 +402,10 @@ export function resolveCraftCollision(
       midY: 0,
       midZ: 0,
       intensity: 0,
-      impulseOnA: { ix: 0, iz: 0 },
-      impulseOnB: { ix: 0, iz: 0 },
+      blockedByShield: false,
+      reflectedByAttackerShield: false,
+      damageAdded: 0,
+      appliedForce: 0,
     };
   }
 
@@ -261,64 +414,91 @@ export function resolveCraftCollision(
   const nz = dz / dist;
   const overlap = minDist - dist;
 
-  // Separate overlap
-  if (applyToA && applyToB) {
-    a.x -= nx * overlap * 0.52;
-    a.z -= nz * overlap * 0.52;
-    b.x += nx * overlap * 0.52;
-    b.z += nz * overlap * 0.52;
-  } else if (applyToA) {
-    a.x -= nx * overlap * 0.85;
-    a.z -= nz * overlap * 0.85;
-  } else if (applyToB) {
-    b.x += nx * overlap * 0.85;
-    b.z += nz * overlap * 0.85;
+  // Push local victim cleanly out of overlap
+  victim.x += nx * overlap * 0.85;
+  victim.z += nz * overlap * 0.85;
+
+  const spec = computeImpactSpec(victim, attacker, nx, nz, nowMs);
+  const applied = applySmashHit(
+    victim,
+    spec.dirX,
+    spec.dirZ,
+    spec.baseForce,
+    spec.rawDamage,
+    attacker.id,
+    nowMs
+  );
+
+  const intensity = Math.min(1.6, Math.max(0.4, applied.appliedForce / 22));
+
+  return {
+    occurred: true,
+    midX: (victim.x + attacker.x) * 0.5,
+    midY: (victim.y + attacker.y) * 0.5,
+    midZ: (victim.z + attacker.z) * 0.5,
+    intensity,
+    blockedByShield: applied.blocked,
+    reflectedByAttackerShield: spec.reflectedByAttackerShield,
+    damageAdded: applied.damageAdded,
+    appliedForce: applied.appliedForce,
+  };
+}
+
+export interface SoloPairCollisionOutcome {
+  occurred: boolean;
+  midX: number;
+  midY: number;
+  midZ: number;
+  intensity: number;
+  shieldClang: boolean;
+}
+
+/**
+ * Symmetrical pair collision for Solo Practice / Bot Mode using the exact same
+ * Smash damage & knockback model as multiplayer.
+ */
+export function resolveSoloPairCollision(
+  a: CraftKinematics,
+  b: CraftKinematics,
+  nowMs: number
+): SoloPairCollisionOutcome {
+  if (!a.alive || !b.alive || Math.abs(a.y - b.y) > 2.4) {
+    return { occurred: false, midX: 0, midY: 0, midZ: 0, intensity: 0, shieldClang: false };
   }
 
-  // Relative velocity along normal (positive means approaching)
-  const relVx = a.vx - b.vx;
-  const relVz = a.vz - b.vz;
-  const approachSpeed = Math.max(0, relVx * nx + relVz * nz);
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const distSq = dx * dx + dz * dz;
+  const minDist = CRAFT_RADIUS * 2;
 
-  const speedA = Math.hypot(a.vx, a.vz);
-  const speedB = Math.hypot(b.vx, b.vz);
-
-  const multA = isSuperBoostActive(a, nowMs) ? 2.75 : a.boosting ? 2.1 : 1.0;
-  const multB = isSuperBoostActive(b, nowMs) ? 2.75 : b.boosting ? 2.1 : 1.0;
-
-  const shieldA = isShieldActive(a, nowMs);
-  const shieldB = isShieldActive(b, nowMs);
-
-  // Directional knockback: boosting attacker sends victim flying!
-  let forceOnB = (7.2 + approachSpeed * 0.92 + speedA * 0.36) * multA;
-  let forceOnA = (7.2 + approachSpeed * 0.92 + speedB * 0.36) * multB;
-
-  if (shieldB) {
-    forceOnB = 0;
-    forceOnA = Math.max(forceOnA, 11.5);
-  }
-  if (shieldA) {
-    forceOnA = 0;
-    forceOnB = Math.max(forceOnB, 11.5);
+  if (distSq >= minDist * minDist) {
+    return { occurred: false, midX: 0, midY: 0, midZ: 0, intensity: 0, shieldClang: false };
   }
 
-  const impulseOnB = { ix: nx * forceOnB, iz: nz * forceOnB };
-  const impulseOnA = { ix: -nx * forceOnA, iz: -nz * forceOnA };
+  const dist = Math.sqrt(distSq) || 0.001;
+  const nx = dx / dist; // a -> b
+  const nz = dz / dist;
+  const overlap = minDist - dist;
 
-  if (applyToA && forceOnA > 0) {
-    a.vx += impulseOnA.ix;
-    a.vz += impulseOnA.iz;
-    a.lastHitBy = b.id;
-    a.lastHitAt = nowMs;
-  }
-  if (applyToB && forceOnB > 0) {
-    b.vx += impulseOnB.ix;
-    b.vz += impulseOnB.iz;
-    b.lastHitBy = a.id;
-    b.lastHitAt = nowMs;
-  }
+  a.x -= nx * overlap * 0.52;
+  a.z -= nz * overlap * 0.52;
+  b.x += nx * overlap * 0.52;
+  b.z += nz * overlap * 0.52;
 
-  const intensity = Math.min(1.5, (approachSpeed + Math.max(forceOnA, forceOnB) * 0.45) / 22);
+  // Compute both specs from pre-impulse velocities for fair symmetry
+  const specOnB = computeImpactSpec(b, a, nx, nz, nowMs);
+  const specOnA = computeImpactSpec(a, b, -nx, -nz, nowMs);
+
+  const hitB = applySmashHit(b, specOnB.dirX, specOnB.dirZ, specOnB.baseForce, specOnB.rawDamage, a.id, nowMs);
+  const hitA = applySmashHit(a, specOnA.dirX, specOnA.dirZ, specOnA.baseForce, specOnA.rawDamage, b.id, nowMs);
+
+  const maxForce = Math.max(hitA.appliedForce, hitB.appliedForce);
+  const intensity = Math.min(1.6, Math.max(0.45, maxForce / 22));
+  const shieldClang =
+    hitA.blocked ||
+    hitB.blocked ||
+    specOnA.reflectedByAttackerShield ||
+    specOnB.reflectedByAttackerShield;
 
   return {
     occurred: true,
@@ -326,7 +506,6 @@ export function resolveCraftCollision(
     midY: (a.y + b.y) * 0.5,
     midZ: (a.z + b.z) * 0.5,
     intensity,
-    impulseOnA,
-    impulseOnB,
+    shieldClang,
   };
 }
