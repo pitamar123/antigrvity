@@ -104,16 +104,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     >
       {/* Top Brand Header */}
       <div className="flex shrink-0 items-start justify-between gap-3">
-        <div className="pointer-events-auto">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#120b28]/65 px-3 py-1 text-[10px] font-medium tracking-wider text-amber-300 uppercase backdrop-blur-md sm:text-xs [@media(max-height:500px)]:hidden">
+        <div className="pointer-events-auto flex flex-col items-start">
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#111622]/65 px-3 py-1 text-[10px] font-medium tracking-wider text-amber-300 uppercase backdrop-blur-md sm:text-xs [@media(max-height:500px)]:hidden">
             <Sparkles className="h-3.5 w-3.5" />
             Serverless 3D P2P Arena
           </div>
-          <h1 className="font-display mt-2 bg-gradient-to-r from-cyan-300 via-white to-amber-300 bg-clip-text text-3xl font-black tracking-wider text-transparent drop-shadow-[0_4px_24px_rgba(0,245,255,0.35)] sm:text-5xl [@media(max-height:500px)]:mt-0 [@media(max-height:500px)]:text-2xl">
-            SKYCRASH
-          </h1>
-          <p className="mt-1 text-xs text-white/75 sm:text-sm [@media(max-height:500px)]:hidden">
-            Build damage %, boost-ram &amp; launch rivals off the crumbling sky arena.
+          <div className="relative mt-1.5 inline-block [@media(max-height:500px)]:mt-0">
+            <div className="pointer-events-none absolute -inset-x-4 -inset-y-2 rounded-2xl bg-[radial-gradient(ellipse_at_center,rgba(12,16,26,0.72)_0%,rgba(12,16,26,0)_74%)]" />
+            <h1 className="font-display relative bg-gradient-to-r from-amber-200 via-amber-50 to-amber-300 bg-clip-text text-3xl font-black tracking-wider text-transparent [filter:drop-shadow(0_3px_10px_rgba(8,10,18,0.96))] sm:text-5xl [@media(max-height:500px)]:text-2xl">
+              SKYCRASH
+            </h1>
+          </div>
+          <p className="mt-1.5 inline-block rounded-lg border border-white/10 bg-[#111622]/70 px-2.5 py-1 text-xs font-medium text-amber-50/90 backdrop-blur-md sm:text-sm [@media(max-height:500px)]:hidden">
+            Build damage %, boost-ram &amp; launch rivals off the crumbling Sky Colosseum.
           </p>
         </div>
 
@@ -123,7 +126,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               type="button"
               onClick={handleFullscreen}
               title="Toggle fullscreen"
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#120b28]/70 text-white/90 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#111622]/70 text-white/90 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95"
             >
               <Maximize className="h-5 w-5 text-cyan-300" />
             </button>
@@ -131,7 +134,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <button
             onClick={onToggleMute}
             title={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#120b28]/70 text-white/90 backdrop-blur-md transition hover:border-cyan-400/50 hover:bg-[#1c133b]/85 active:scale-95"
+            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#111622]/70 text-white/90 backdrop-blur-md transition hover:border-cyan-400/50 hover:bg-[#1c2436]/85 active:scale-95"
           >
             {muted ? <VolumeX className="h-5 w-5 text-rose-400" /> : <Volume2 className="h-5 w-5 text-cyan-300" />}
           </button>
@@ -140,7 +143,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
       {/* Main Floating Control Deck (left-aligned on desktop so center 3D craft shines) */}
       <div className="my-auto flex shrink-0 flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-white/15 bg-[#120b28]/78 p-4 shadow-[0_24px_64px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:p-6">
+        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-white/15 bg-[#111622]/78 p-4 shadow-[0_24px_64px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:p-6">
           {/* Pilot Identity */}
           <div className="space-y-4">
             <div>
@@ -160,7 +163,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-semibold tracking-wider text-white/70 uppercase">
-                  Hover-Craft Neon
+                  Hover-Craft Finish
                 </span>
                 <span className="text-xs font-medium text-white/60">
                   {NEON_COLORS.find((c) => c.hex.toLowerCase() === color.toLowerCase())?.name ?? 'Custom'}
@@ -467,7 +470,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </div>
 
         {/* Right-side compact How-to-Play floating card (desktop) */}
-        <div className="pointer-events-auto hidden max-w-xs rounded-2xl border border-white/12 bg-[#120b28]/60 p-4 text-xs text-white/80 backdrop-blur-md lg:block">
+        <div className="pointer-events-auto hidden max-w-xs rounded-2xl border border-white/12 bg-[#111622]/60 p-4 text-xs text-white/80 backdrop-blur-md lg:block">
           <div className="font-display mb-2.5 text-xs font-bold tracking-wider text-amber-300 uppercase">
             Flight Controls &amp; Rules
           </div>
@@ -508,9 +511,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <span className="font-semibold text-amber-200">POWER:</span> tap. Higher % = bigger knockback!
         </div>
       ) : (
-        <div className="flex shrink-0 items-center justify-between text-[11px] text-white/45">
-          <span>Zero-server WebRTC P2P · 14 relays + auto clock sync</span>
-          <span className="hidden sm:inline">Press M anytime to mute audio</span>
+        <div className="flex shrink-0 items-center justify-between text-[11px] font-medium text-white/85">
+          <span className="rounded-md bg-[#111622]/60 px-2.5 py-1 backdrop-blur-sm">Zero-server WebRTC P2P · 14 relays + auto clock sync</span>
+          <span className="hidden rounded-md bg-[#111622]/60 px-2.5 py-1 backdrop-blur-sm sm:inline">Press M anytime to mute audio</span>
         </div>
       )}
     </div>

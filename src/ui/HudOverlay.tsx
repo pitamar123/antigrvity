@@ -50,7 +50,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       <div className="flex items-start justify-between gap-2 sm:gap-4">
         {/* Top-Left: Alive Count, Mobile Damage %, & Mode */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#120b28]/72 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
+          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#111622]/72 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
             <Users className="h-4 w-4 text-cyan-300" />
             <div className="font-display text-sm font-bold text-white">
               {hud.aliveCount}
@@ -64,7 +64,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           {/* Mobile Smash Damage % Pill (always visible without crowding thumb controls) */}
           {touch && hud.localAlive && (
             <div
-              className={`flex items-baseline gap-1 rounded-xl border bg-[#120b28]/80 px-3 py-1.5 backdrop-blur-md ${
+              className={`flex items-baseline gap-1 rounded-xl border bg-[#111622]/80 px-3 py-1.5 backdrop-blur-md ${
                 dangerDamage ? 'animate-pulse border-rose-400/70 shadow-[0_0_16px_rgba(255,51,85,0.45)]' : 'border-white/15'
               }`}
             >
@@ -75,7 +75,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </div>
           )}
 
-          <div className="hidden rounded-xl border border-white/12 bg-[#120b28]/65 px-3 py-2 text-xs font-semibold tracking-wider text-amber-200 uppercase backdrop-blur-md sm:block">
+          <div className="hidden rounded-xl border border-white/12 bg-[#111622]/65 px-3 py-2 text-xs font-semibold tracking-wider text-amber-200 uppercase backdrop-blur-md sm:block">
             {modeLabel}
           </div>
         </div>
@@ -87,7 +87,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               type="button"
               onClick={onToggleMute}
               title={muted ? 'Unmute (M)' : 'Mute (M)'}
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#120b28]/72 text-white/85 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95 sm:h-9 sm:w-9"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#111622]/72 text-white/85 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95 sm:h-9 sm:w-9"
             >
               {muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4 text-cyan-300" />}
             </button>
@@ -95,7 +95,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               type="button"
               onClick={onExitMatch}
               title="Exit to Lobby"
-              className="flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-[#120b28]/72 px-3 text-xs font-semibold text-white/80 backdrop-blur-md transition hover:border-rose-400/50 hover:text-rose-200 active:scale-95 sm:h-9"
+              className="flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111622]/72 px-3 text-xs font-semibold text-white/80 backdrop-blur-md transition hover:border-rose-400/50 hover:text-rose-200 active:scale-95 sm:h-9"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Menu</span>
@@ -107,7 +107,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             {hud.killFeed.map((evt) => (
               <div
                 key={evt.id}
-                className="animate-slide-in flex max-w-[58vw] items-center gap-1.5 rounded-lg border border-white/10 bg-[#120b28]/75 px-2.5 py-1 text-[11px] backdrop-blur-md sm:px-3 sm:py-1.5 sm:text-xs"
+                className="animate-slide-in flex max-w-[58vw] items-center gap-1.5 rounded-lg border border-white/10 bg-[#111622]/75 px-2.5 py-1 text-[11px] backdrop-blur-md sm:px-3 sm:py-1.5 sm:text-xs"
               >
                 {evt.killerName ? (
                   <>
@@ -136,8 +136,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {/* Top-Center Shrink Warning Banner */}
       {hud.shrinkWarningText && hud.phase === 'playing' && (
         <div className="fixed top-[4.25rem] left-1/2 -translate-x-1/2 sm:top-6">
-          <div className="flex animate-pulse items-center gap-2 rounded-full border border-amber-400/60 bg-gradient-to-r from-amber-500/30 via-rose-500/35 to-amber-500/30 px-3.5 py-1 text-[11px] font-extrabold whitespace-nowrap tracking-widest text-amber-100 uppercase shadow-[0_0_24px_rgba(255,107,53,0.45)] backdrop-blur-md sm:px-4 sm:py-1.5 sm:text-xs">
-            <AlertTriangle className="h-3.5 w-3.5 text-amber-300 sm:h-4 sm:w-4" />
+          <div className="flex animate-pulse items-center gap-2 rounded-full border border-amber-400/80 bg-[#1a0b0f]/88 px-3.5 py-1 text-[11px] font-extrabold whitespace-nowrap tracking-widest text-amber-200 uppercase shadow-[0_6px_24px_rgba(0,0,0,0.65)] backdrop-blur-md sm:px-4 sm:py-1.5 sm:text-xs">
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-400 sm:h-4 sm:w-4" />
             {hud.shrinkWarningText}
           </div>
         </div>
@@ -147,7 +147,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       <div className="flex items-end justify-between gap-4">
         {/* Bottom-Left Controls Hint */}
         <div
-          className={`hidden rounded-xl border border-white/10 bg-[#120b28]/60 px-3 py-2 text-[11px] text-white/65 backdrop-blur-md ${
+          className={`hidden rounded-xl border border-white/10 bg-[#111622]/60 px-3 py-2 text-[11px] text-white/65 backdrop-blur-md ${
             touch ? '' : 'md:block'
           }`}
         >
@@ -185,7 +185,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               )}
 
               <div
-                className={`w-full items-center gap-3 rounded-2xl border border-white/15 bg-[#120b28]/78 p-3 shadow-[0_12px_36px_rgba(0,0,0,0.5)] backdrop-blur-xl ${
+                className={`w-full items-center gap-3 rounded-2xl border border-white/15 bg-[#111622]/78 p-3 shadow-[0_12px_36px_rgba(0,0,0,0.5)] backdrop-blur-xl ${
                   touch ? 'hidden' : 'flex'
                 }`}
               >
@@ -267,7 +267,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </>
           ) : (
             /* Eliminated Spectator Banner */
-            <div className="pointer-events-auto flex w-full items-center justify-between gap-3 rounded-2xl border border-rose-400/35 bg-[#120b28]/82 px-4 py-3 backdrop-blur-xl">
+            <div className="pointer-events-auto flex w-full items-center justify-between gap-3 rounded-2xl border border-rose-400/35 bg-[#111622]/82 px-4 py-3 backdrop-blur-xl">
               <div className="flex items-center gap-2.5">
                 <Eye className="h-4 w-4 text-cyan-300" />
                 <div>

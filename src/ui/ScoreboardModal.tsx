@@ -23,7 +23,7 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
 
   return (
     <div className="safe-pad fixed inset-0 z-40 flex items-center justify-center bg-[#090616]/55 backdrop-blur-sm">
-      <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-3xl border border-white/15 bg-[#120b28]/90 p-4 shadow-[0_24px_72px_rgba(0,0,0,0.65)] backdrop-blur-xl sm:p-7 [@media(max-height:500px)]:p-3">
+      <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-3xl border border-white/15 bg-[#111622]/90 p-4 shadow-[0_24px_72px_rgba(0,0,0,0.65)] backdrop-blur-xl sm:p-7 [@media(max-height:500px)]:p-3">
         {/* Winner Spotlight */}
         <div className="flex flex-col items-center text-center">
           <div

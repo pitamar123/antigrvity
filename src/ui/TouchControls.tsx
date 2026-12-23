@@ -229,7 +229,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ hud, onStick, onBo
         >
           <span
             className={`flex h-[88px] w-[88px] flex-col items-center justify-center rounded-full border border-white/25 backdrop-blur-md ${
-              boostHeld ? 'bg-cyan-400/45' : 'bg-[#120b28]/80'
+              boostHeld ? 'bg-cyan-400/45' : 'bg-[#111622]/80'
             }`}
           >
             <Zap className="h-7 w-7 text-cyan-200" />

@@ -16,7 +16,7 @@ interface Particle {
 
 interface ShockwaveRing {
   mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
+  mat: THREE.ShaderMaterial;
   age: number;
   maxAge: number;
   maxScale: number;
@@ -30,17 +30,19 @@ export class ParticleSystem {
   private cursor = 0;
   private dummy = new THREE.Object3D();
   private rings: ShockwaveRing[] = [];
-  private ringGeo: THREE.TorusGeometry;
+  private wavePlaneGeo: THREE.PlaneGeometry;
   private scene: THREE.Scene;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
 
-    const geo = new THREE.OctahedronGeometry(0.18, 0);
+    // Sleek faceted diamond ember geometry (crisp sunlit sparks, never flat squares)
+    const geo = new THREE.OctahedronGeometry(0.16, 0);
+    geo.scale(0.8, 1.35, 0.8);
     const mat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.9,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -74,7 +76,8 @@ export class ParticleSystem {
 
     scene.add(this.instanced);
 
-    this.ringGeo = new THREE.TorusGeometry(1, 0.08, 10, 48);
+    this.wavePlaneGeo = new THREE.PlaneGeometry(2, 2);
+    this.wavePlaneGeo.rotateX(-Math.PI / 2);
   }
 
   private spawnOne(
@@ -112,7 +115,6 @@ export class ParticleSystem {
     colorHex: string,
     superBoost: boolean
   ): void {
-    // Behind craft (+sin(yaw), +cos(yaw))
     const bx = Math.sin(yaw);
     const bz = Math.cos(yaw);
     const px = Math.cos(yaw);
@@ -120,22 +122,29 @@ export class ParticleSystem {
 
     const count = superBoost ? 3 : 2;
     for (let i = 0; i < count; i++) {
-      const side = (i % 2 === 0 ? -0.4 : 0.4) + (Math.random() - 0.5) * 0.2;
+      const side = (i % 2 === 0 ? -0.36 : 0.36) + (Math.random() - 0.5) * 0.16;
       this.spawnOne(
-        x + bx * 1.1 + px * side,
-        y + 0.08 + (Math.random() - 0.5) * 0.14,
-        z + bz * 1.1 + pz * side,
-        bx * (5 + Math.random() * 4) + (Math.random() - 0.5) * 2.2,
-        0.5 + Math.random() * 1.2,
-        bz * (5 + Math.random() * 4) + (Math.random() - 0.5) * 2.2,
-        superBoost ? '#ffd000' : colorHex,
-        superBoost ? 1.55 : 1.1,
-        0.28 + Math.random() * 0.16
+        x + bx * 1.2 + px * side,
+        y + 0.12 + (Math.random() - 0.5) * 0.12,
+        z + bz * 1.2 + pz * side,
+        bx * (5 + Math.random() * 4) + (Math.random() - 0.5) * 1.8,
+        0.4 + Math.random() * 1.0,
+        bz * (5 + Math.random() * 4) + (Math.random() - 0.5) * 1.8,
+        superBoost ? '#ffc83d' : colorHex,
+        superBoost ? 1.4 : 0.95,
+        0.26 + Math.random() * 0.14
       );
     }
   }
 
-  public emitCollisionSparks(x: number, y: number, z: number, colorA: string, colorB: string, intensity = 1): void {
+  public emitCollisionSparks(
+    x: number,
+    y: number,
+    z: number,
+    colorA: string,
+    colorB: string,
+    intensity = 1
+  ): void {
     const count = Math.min(28, Math.floor(14 + intensity * 12));
     for (let i = 0; i < count; i++) {
       const theta = Math.random() * Math.PI * 2;
@@ -147,27 +156,27 @@ export class ParticleSystem {
         Math.cos(theta) * speed,
         2.5 + Math.random() * 7.5,
         Math.sin(theta) * speed,
-        i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? colorA : colorB,
-        0.95 + Math.random() * 0.85,
-        0.32 + Math.random() * 0.25
+        i % 3 === 0 ? '#ffdca0' : i % 2 === 0 ? colorA : colorB,
+        0.72 + Math.random() * 0.55,
+        0.32 + Math.random() * 0.24
       );
     }
   }
 
   public emitPickupBurst(x: number, y: number, z: number, colorHex: string): void {
-    for (let i = 0; i < 20; i++) {
-      const theta = (i / 20) * Math.PI * 2;
-      const speed = 4 + Math.random() * 5;
+    for (let i = 0; i < 18; i++) {
+      const theta = (i / 18) * Math.PI * 2;
+      const speed = 3.5 + Math.random() * 4.5;
       this.spawnOne(
         x,
         y + 0.4,
         z,
         Math.cos(theta) * speed,
-        3.5 + Math.random() * 5,
+        3.2 + Math.random() * 4.5,
         Math.sin(theta) * speed,
-        i % 2 === 0 ? colorHex : '#ffffff',
-        1.1,
-        0.45 + Math.random() * 0.2
+        i % 2 === 0 ? colorHex : '#fff4d6',
+        0.95,
+        0.42 + Math.random() * 0.18
       );
     }
   }
@@ -183,32 +192,69 @@ export class ParticleSystem {
         Math.cos(theta) * speed,
         6 + Math.random() * 12,
         Math.sin(theta) * speed,
-        i % 2 === 0 ? colorHex : '#ff9e7d',
-        1.5 + Math.random() * 1.1,
+        i % 2 === 0 ? colorHex : '#ffb35c',
+        1.4 + Math.random() * 1.0,
         0.65 + Math.random() * 0.35
       );
     }
   }
 
-  public spawnShockwaveRing(x: number, y: number, z: number, colorHex = '#00f5ff', maxScale = 12): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
+  /**
+   * Custom translucent radial-fade shockwave shader with crisp luminous wavefront edge
+   * and crystal-clear interior so rival crafts and nameplates never wash out.
+   */
+  public spawnShockwaveRing(
+    x: number,
+    y: number,
+    z: number,
+    colorHex = '#38d8f5',
+    maxScale = 15
+  ): void {
+    const mat = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uColor: { value: new THREE.Color(colorHex) },
+        uOpacity: { value: 0.9 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv * 2.0 - 1.0;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float r = length(vUv);
+          if (r > 1.0 || r < 0.62) discard;
+          // Razor-sharp bright outer wavefront + soft energy trail behind it, crystal-clear center
+          float outerEdge = smoothstep(1.0, 0.94, r);
+          float innerFade = smoothstep(0.62, 0.95, r);
+          float crispRim = pow(innerFade, 3.2) * outerEdge;
+          float angleWave = 0.85 + 0.15 * sin(atan(vUv.y, vUv.x) * 18.0);
+          float alpha = crispRim * angleWave * uOpacity * 0.78;
+          vec3 col = mix(uColor, vec3(1.0, 0.98, 0.92), pow(innerFade, 5.0) * 0.65);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
     });
-    const mesh = new THREE.Mesh(this.ringGeo, mat);
-    mesh.rotation.x = Math.PI / 2;
-    mesh.position.set(x, y + 0.25, z);
-    mesh.scale.setScalar(0.8);
+
+    const mesh = new THREE.Mesh(this.wavePlaneGeo, mat);
+    mesh.position.set(x, y + 0.18, z);
+    mesh.scale.setScalar(1.0);
     this.scene.add(mesh);
 
     this.rings.push({
       mesh,
       mat,
       age: 0,
-      maxAge: 0.55,
+      maxAge: 0.56,
       maxScale,
     });
   }
@@ -255,7 +301,6 @@ export class ParticleSystem {
       }
     }
 
-    // Update expanding shockwave rings
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const ring = this.rings[i];
       ring.age += dt;
@@ -267,8 +312,8 @@ export class ParticleSystem {
       }
       const t = ring.age / ring.maxAge;
       const eased = 1 - (1 - t) * (1 - t);
-      ring.mesh.scale.setScalar(0.8 + eased * ring.maxScale);
-      ring.mat.opacity = (1 - t) * 0.92;
+      ring.mesh.scale.setScalar(1.0 + eased * ring.maxScale);
+      ring.mat.uniforms.uOpacity.value = (1 - t) * (1 - t * 0.35);
     }
   }
 }

@@ -4,25 +4,25 @@ export const MAX_PLAYERS = 10;
 export const TRYSTERO_APP_ID = 'pitamar123-skycrash-arena-v1';
 
 export const NEON_COLORS = [
-  { name: 'Cyber Cyan', hex: '#00f5ff' },
-  { name: 'Solar Flare', hex: '#ff6b35' },
-  { name: 'Hyper Magenta', hex: '#ff2e97' },
-  { name: 'Volt Lime', hex: '#7cff00' },
-  { name: 'Plasma Violet', hex: '#a855f7' },
-  { name: 'Gold Rush', hex: '#ffd000' },
-  { name: 'Crimson Nova', hex: '#ff3355' },
-  { name: 'Arctic Mint', hex: '#00ffa6' },
-  { name: 'Cobalt Pulse', hex: '#3b82f6' },
-  { name: 'Sunset Peach', hex: '#ff9e7d' },
+  { name: 'Aegean Cyan', hex: '#14b8d4' },
+  { name: 'Corsa Red', hex: '#d9323e' },
+  { name: 'Imperial Gold', hex: '#e5a823' },
+  { name: 'Emerald GT', hex: '#18b87a' },
+  { name: 'Cobalt Blue', hex: '#2f74e8' },
+  { name: 'Sunset Copper', hex: '#e3642b' },
+  { name: 'Royal Amethyst', hex: '#884be6' },
+  { name: 'Crimson Rose', hex: '#d43382' },
+  { name: 'Racing Lime', hex: '#76c418' },
+  { name: 'Pearl Silver', hex: '#cfd8e3' },
 ] as const;
 
 export const BOT_ROSTER = [
-  { nickname: 'Valkyrie', color: '#ff2e97' },
-  { nickname: 'Stratos', color: '#ffd000' },
-  { nickname: 'Zephyr', color: '#7cff00' },
-  { nickname: 'Helios', color: '#ff6b35' },
-  { nickname: 'Nebula', color: '#a855f7' },
-  { nickname: 'Orion', color: '#00ffa6' },
+  { nickname: 'Valkyrie', color: '#d9323e' },
+  { nickname: 'Stratos', color: '#e5a823' },
+  { nickname: 'Zephyr', color: '#18b87a' },
+  { nickname: 'Helios', color: '#e3642b' },
+  { nickname: 'Nebula', color: '#884be6' },
+  { nickname: 'Orion', color: '#2f74e8' },
 ] as const;
 
 // Arena Geometry (axial hex grid)

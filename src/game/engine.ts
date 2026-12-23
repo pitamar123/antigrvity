@@ -51,6 +51,11 @@ import {
   resolveSoloPairCollision,
   stepCraftKinematics,
 } from './physics';
+import {
+  animatePowerUpArtifact,
+  createPowerUpArtifact,
+  type PowerUpArtifactVisual,
+} from './powerups';
 import { SkyboxEnvironment } from './skybox';
 
 export type QualityTier = 'high' | 'medium' | 'low';
@@ -63,12 +68,7 @@ export interface EngineCallbacks {
   onMuteChanged: (muted: boolean) => void;
 }
 
-interface OrbVisual {
-  group: THREE.Group;
-  core: THREE.Mesh;
-  ring: THREE.Mesh;
-  orb: PowerUpOrb;
-}
+
 
 const FIXED_DT = 1 / 60;
 const POWERUP_TYPES: PowerUpType[] = ['shockwave', 'super_boost', 'shield'];
@@ -113,7 +113,7 @@ export class SkycrashEngine {
   private crafts = new Map<string, CraftKinematics>();
   private rigs = new Map<string, HoverCraftRig>();
   private bots = new Map<string, BotBrain>();
-  private orbVisuals = new Map<string, OrbVisual>();
+  private orbVisuals = new Map<string, PowerUpArtifactVisual>();
   private activeOrbs: PowerUpOrb[] = [];
 
   // Match timing & scoring
@@ -171,17 +171,17 @@ export class SkycrashEngine {
     // Soft PCF is noticeably more expensive; use basic PCF on touch devices
     this.renderer.shadowMap.type = this.lowPower ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.04;
     container.appendChild(this.renderer.domElement);
 
-    // Subtle bloom post-processing for neon trims, flames, orbs, and warning tiles
+    // Tasteful cinematic bloom (only true emissives like sun, flames, plasma & molten cracks glow)
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.42, 0.55, 0.78);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)), 0.32, 0.46, 0.86);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
-    this.skybox = new SkyboxEnvironment(this.scene, this.lowPower);
+    this.skybox = new SkyboxEnvironment(this.scene, this.lowPower, this.renderer);
     this.arena = new HexArena(this.scene);
     this.particles = new ParticleSystem(this.scene);
     this.audio = new SoundEngine();
@@ -198,9 +198,10 @@ export class SkycrashEngine {
       },
     });
 
-    // Lobby preview craft hovering at center
-    this.previewRig = new HoverCraftRig('Pilot', '#00f5ff', false);
+    // Lobby preview craft hovering at center (scaled slightly for showcase detail)
+    this.previewRig = new HoverCraftRig('Pilot', '#14b8d4', false);
     this.previewRig.root.position.set(0, CRAFT_HOVER_HEIGHT + 0.45, 0);
+    this.previewRig.root.scale.setScalar(1.32);
     this.scene.add(this.previewRig.root);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -240,15 +241,15 @@ export class SkycrashEngine {
   private applyQuality(tier: QualityTier): void {
     this.quality = tier;
     const dpr = window.devicePixelRatio || 1;
-    const cap = tier === 'high' ? (this.lowPower ? 1.5 : 2) : tier === 'medium' ? 1.25 : 1;
+    const cap = tier === 'high' ? 1.4 : tier === 'medium' ? 1.0 : 1.0;
     const ratio = Math.min(dpr, cap);
     this.renderer.setPixelRatio(ratio);
     this.composer.setPixelRatio(ratio);
 
-    this.skybox.setShadowQuality(tier === 'high' ? (this.lowPower ? 1024 : 2048) : tier === 'medium' ? 1024 : 0);
+    this.skybox.setShadowQuality(tier === 'high' ? 1024 : tier === 'medium' ? 512 : 0);
     this.arena.setUndersideVisible(tier === 'high');
 
-    const glow = tier === 'high';
+    const glow = tier !== 'low';
     this.previewRig.setUnderGlowEnabled(glow);
     for (const rig of this.rigs.values()) rig.setUnderGlowEnabled(glow);
 
@@ -285,7 +286,7 @@ export class SkycrashEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
-    this.bloomPass.setSize(w, h);
+    this.bloomPass.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
   }
 
   /** Wider vertical FOV on portrait screens so the arena stays visible. */
@@ -647,53 +648,12 @@ export class SkycrashEngine {
       }
     }
 
-    // Add newly spawned orbs
+    // Add newly spawned bespoke 3D power-up artifacts
     for (const orb of orbs) {
       if (this.orbVisuals.has(orb.id)) continue;
-
-      const meta = POWERUP_META[orb.type];
-      const color = new THREE.Color(meta.color);
-      const group = new THREE.Group();
-      group.position.set(orb.x, 1.35, orb.z);
-
-      const coreGeo = new THREE.OctahedronGeometry(0.62, 0);
-      const coreMat = new THREE.MeshStandardMaterial({
-        color,
-        emissive: color,
-        emissiveIntensity: 2.1,
-        roughness: 0.15,
-        metalness: 0.4,
-      });
-      const core = new THREE.Mesh(coreGeo, coreMat);
-      group.add(core);
-
-      const ringGeo = new THREE.TorusGeometry(0.95, 0.06, 8, 28);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      group.add(ring);
-
-      // Subtle vertical beacon beam
-      const beamGeo = new THREE.CylinderGeometry(0.24, 0.42, 4.5, 12, 1, true);
-      const beamMat = new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.18,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const beam = new THREE.Mesh(beamGeo, beamMat);
-      beam.position.y = 1.4;
-      group.add(beam);
-
-      this.scene.add(group);
-      this.orbVisuals.set(orb.id, { group, core, ring, orb });
+      const vis = createPowerUpArtifact(orb);
+      this.scene.add(vis.group);
+      this.orbVisuals.set(orb.id, vis);
     }
   }
 
@@ -1249,6 +1209,19 @@ export class SkycrashEngine {
       this.shrinkWarningText = null;
     }
 
+    // Prune orphaned power-ups whose tile has dropped into the chasm (zero floating air relics!)
+    const validSoloOrbs = this.activeOrbs.filter((orb) => {
+      const t = this.arena.getTileAt(orb.x, orb.z);
+      const stillSupported = Boolean(t && (t.phase === 'intact' || t.phase === 'warning'));
+      if (!stillSupported) {
+        this.particles.emitPickupBurst(orb.x, 1.0, orb.z, POWERUP_META[orb.type].color);
+      }
+      return stillSupported;
+    });
+    if (validSoloOrbs.length !== this.activeOrbs.length) {
+      this.syncOrbVisuals(validSoloOrbs);
+    }
+
     // Spawn power-ups on intact tiles
     if (nowEpoch >= this.nextPowerUpAtEpoch && this.activeOrbs.length < MAX_ACTIVE_POWERUPS) {
       this.nextPowerUpAtEpoch = nowEpoch + POWERUP_SPAWN_INTERVAL_MS;
@@ -1305,6 +1278,16 @@ export class SkycrashEngine {
       this.shrinkWarningText = null;
     }
 
+    // Prune orphaned power-ups whose underlying tile has dropped
+    const supportedMpOrbs = nextState.powerUps.filter((orb) => {
+      const t = this.arena.getTileAt(orb.x, orb.z);
+      return Boolean(t && (t.phase === 'intact' || t.phase === 'warning'));
+    });
+    if (supportedMpOrbs.length !== nextState.powerUps.length) {
+      nextState = { ...nextState, powerUps: supportedMpOrbs };
+      dirty = true;
+    }
+
     // Spawn power-ups
     if (nowEpoch >= this.nextPowerUpAtEpoch && nextState.powerUps.length < MAX_ACTIVE_POWERUPS) {
       this.nextPowerUpAtEpoch = nowEpoch + POWERUP_SPAWN_INTERVAL_MS;
@@ -1352,24 +1335,20 @@ export class SkycrashEngine {
     this.arena.update(dt, nowEpoch, this.elapsedSec);
     this.particles.update(dt);
 
-    // Animate power-up orbs
+    // Animate bespoke power-up artifacts (with near-lens culling so foreground orbs never clip camera)
     for (const vis of this.orbVisuals.values()) {
-      vis.core.rotation.y = this.elapsedSec * 2.2;
-      vis.core.rotation.x = this.elapsedSec * 1.3;
-      vis.ring.rotation.x = Math.PI / 2 + Math.sin(this.elapsedSec * 2.5) * 0.4;
-      vis.ring.rotation.y = this.elapsedSec * 1.8;
-      vis.group.position.y = 1.35 + Math.sin(this.elapsedSec * 3.2 + vis.orb.x) * 0.25;
+      animatePowerUpArtifact(vis, this.elapsedSec, this.camera.position);
     }
 
     if (this.mode === 'lobby') {
-      // Showcase hovering craft at center & slow scenic orbit
+      // Showcase sculpted hover-craft at center framed heroically against the sunlit Colosseum
       this.previewRig.updateVisuals({
         x: 0,
         y: CRAFT_HOVER_HEIGHT + 0.55,
         z: 0,
-        yaw: this.elapsedSec * 0.55,
-        pitch: Math.sin(this.elapsedSec * 1.2) * 0.05,
-        roll: Math.cos(this.elapsedSec * 1.1) * 0.08,
+        yaw: this.elapsedSec * 0.48,
+        pitch: Math.sin(this.elapsedSec * 1.1) * 0.04,
+        roll: Math.cos(this.elapsedSec * 1.0) * 0.07,
         boosting: true,
         superBoost: false,
         shield: false,
@@ -1377,9 +1356,9 @@ export class SkycrashEngine {
         elapsed: this.elapsedSec,
       });
 
-      const angle = this.elapsedSec * 0.16;
-      const targetPos = new THREE.Vector3(Math.cos(angle) * 20, 10.5, Math.sin(angle) * 20);
-      const targetLook = new THREE.Vector3(0, 1.2, 0);
+      const angle = 0.64 + this.elapsedSec * 0.08;
+      const targetPos = new THREE.Vector3(Math.cos(angle) * 21.5, 10.6, Math.sin(angle) * 21.5);
+      const targetLook = new THREE.Vector3(0, 1.8, 0);
       this.camPos.lerp(targetPos, Math.min(1, 3 * dt));
       this.camLook.lerp(targetLook, Math.min(1, 3 * dt));
       this.currentFov += (this.getBaseFov() + 4 - this.currentFov) * Math.min(1, 4 * dt);
@@ -1451,18 +1430,18 @@ export class SkycrashEngine {
       const bz = Math.cos(local.yaw);
       const superBoost = isSuperBoostActive(local, nowPerf);
 
-      const distBack = superBoost ? 11.4 : local.boosting ? 10.6 : 9.6;
+      const distBack = superBoost ? 12.6 : local.boosting ? 11.8 : 11.0;
       const height = 5.4;
 
       desiredPos.set(
         local.x + bx * distBack - local.vx * 0.06,
-        Math.max(1.5, local.y) + height,
+        Math.max(1.8, local.y) + height,
         local.z + bz * distBack - local.vz * 0.06
       );
       desiredLook.set(
-        local.x - bx * 4.5 + local.vx * 0.09,
-        Math.max(-3, local.y) + 0.7,
-        local.z - bz * 4.5 + local.vz * 0.09
+        local.x - bx * 6.2 + local.vx * 0.09,
+        Math.max(-1.5, local.y) + 2.55,
+        local.z - bz * 6.2 + local.vz * 0.09
       );
 
       targetFov = baseFov + (superBoost ? 15 : local.boosting ? 10 : 0);

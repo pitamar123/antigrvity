@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import type { TilePhase } from '../types/game';
-import { ARENA_RINGS, HEX_GAP, HEX_RADIUS, HEX_THICKNESS } from './constants';
+import { ARENA_RINGS, HEX_GAP, HEX_RADIUS } from './constants';
+import {
+  getArenaTileTexture,
+  getCenterMedallionTexture,
+  getMoltenCrackTexture,
+  getTileSideTexture,
+} from './textures';
 
 export interface HexTile {
   key: string;
@@ -16,6 +22,8 @@ export interface HexTile {
   vy: number;
   tiltX: number;
   tiltZ: number;
+  baseTopColor: number;
+  baseRimColor: number;
   group: THREE.Group;
   rimMat: THREE.MeshStandardMaterial;
   topMat: THREE.MeshStandardMaterial;
@@ -32,7 +40,6 @@ export function hexRing(q: number, r: number): number {
 }
 
 export function axialToWorld(q: number, r: number): { x: number; z: number } {
-  // Pointy-top hex layout
   const spacing = HEX_RADIUS;
   const x = spacing * SQRT3 * (q + r / 2);
   const z = spacing * 1.5 * r;
@@ -66,35 +73,64 @@ export class HexArena {
   public readonly tiles = new Map<string, HexTile>();
   public readonly ringTiles = new Map<number, HexTile[]>();
 
-  private topGeo: THREE.CylinderGeometry;
+  private monolithGeo: THREE.CylinderGeometry;
   private rimGeo: THREE.CylinderGeometry;
-  private underGeo: THREE.ConeGeometry;
+  private sideMat: THREE.MeshStandardMaterial;
   private underMat: THREE.MeshStandardMaterial;
+  private moltenCrackTex: THREE.CanvasTexture;
+  private warnColorScratch = new THREE.Color();
+  private rimDarkScratch = new THREE.Color();
 
   constructor(scene: THREE.Scene) {
     const innerR = HEX_RADIUS - HEX_GAP;
-    // Cylinder with 6 radial segments is pointy-top aligned when rotated by 0
-    this.topGeo = new THREE.CylinderGeometry(innerR * 0.94, innerR * 0.97, HEX_THICKNESS * 0.55, 6);
-    this.rimGeo = new THREE.CylinderGeometry(innerR, innerR * 0.98, HEX_THICKNESS * 0.44, 6);
-    this.underGeo = new THREE.ConeGeometry(innerR * 0.88, HEX_THICKNESS * 1.45, 6);
-    this.underMat = new THREE.MeshStandardMaterial({
-      color: 0x241840,
-      roughness: 0.7,
-      metalness: 0.35,
-      flatShading: true,
+
+    // Single seamless thick stone monolith (top cap + carved masonry sides + stone base in 1 draw call!)
+    this.monolithGeo = new THREE.CylinderGeometry(innerR * 0.94, innerR * 0.84, 1.95, 6);
+    // Crisp burnished antique-gold upper collar bevel
+    this.rimGeo = new THREE.CylinderGeometry(innerR * 0.995, innerR * 0.955, 0.28, 6);
+
+    const sideTex = getTileSideTexture();
+    this.sideMat = new THREE.MeshStandardMaterial({
+      color: 0xbcb1a2,
+      map: sideTex,
+      roughness: 0.88,
+      metalness: 0.08,
     });
+    this.underMat = new THREE.MeshStandardMaterial({
+      color: 0x3b3632,
+      roughness: 0.92,
+      metalness: 0.06,
+    });
+    this.moltenCrackTex = getMoltenCrackTexture();
 
     this.buildGrid();
     scene.add(this.group);
   }
 
-  private getRingAccentColor(ring: number): number {
-    // Subtle neon gradient from center cyan -> violet -> sunset coral on outer edge
-    const palette = [0x00f5ff, 0x38bdf8, 0x818cf8, 0xc084fc, 0xf472b6, 0xff784f];
-    return palette[Math.min(ring, palette.length - 1)];
+  private getRingColors(ring: number, q: number, r: number): { top: number; rim: number } {
+    const jitter = ((Math.abs(q * 7 + r * 13) % 3) - 1) * 0x050504;
+    if (ring === 0) {
+      return { top: 0xffffff, rim: 0xe0b254 };
+    }
+    if (ring === 1) {
+      return { top: 0xd9cbb3 + jitter, rim: 0xcfa04c };
+    }
+    if (ring === 2) {
+      return { top: 0xc8b99f + jitter, rim: 0xbd8f42 };
+    }
+    if (ring === 3) {
+      return { top: 0x626773 + jitter, rim: 0xa37a3e };
+    }
+    if (ring === 4) {
+      return { top: 0x525763 + jitter, rim: 0x946b36 };
+    }
+    return { top: 0x414652 + jitter, rim: 0xc47a3b };
   }
 
   private buildGrid(): void {
+    const stoneTex = getArenaTileTexture();
+    const medallionTex = getCenterMedallionTexture();
+
     for (let q = -ARENA_RINGS; q <= ARENA_RINGS; q++) {
       const r1 = Math.max(-ARENA_RINGS, -q - ARENA_RINGS);
       const r2 = Math.min(ARENA_RINGS, -q + ARENA_RINGS);
@@ -103,42 +139,40 @@ export class HexArena {
         const { x, z } = axialToWorld(q, r);
         const key = hexKey(q, r);
 
-        const accentHex = this.getRingAccentColor(ring);
+        const colors = this.getRingColors(ring, q, r);
 
         const topMat = new THREE.MeshStandardMaterial({
-          color: ring === 0 ? 0x28234a : 0x1d1838,
-          emissive: accentHex,
-          emissiveIntensity: ring === 0 ? 0.16 : 0.06,
-          roughness: 0.42,
-          metalness: 0.48,
+          color: colors.top,
+          map: ring === 0 ? medallionTex : stoneTex,
+          emissive: 0x000000,
+          emissiveMap: ring === 0 ? null : this.moltenCrackTex,
+          emissiveIntensity: 0,
+          roughness: ring === 0 ? 0.56 : 0.86,
+          metalness: ring === 0 ? 0.24 : 0.04,
         });
 
         const rimMat = new THREE.MeshStandardMaterial({
-          color: accentHex,
-          emissive: accentHex,
-          emissiveIntensity: 0.95,
-          roughness: 0.25,
-          metalness: 0.6,
+          color: colors.rim,
+          emissive: ring === 0 ? 0x6b4b15 : 0x000000,
+          emissiveIntensity: ring === 0 ? 0.25 : 0,
+          roughness: 0.28,
+          metalness: 0.85,
         });
 
         const tileGroup = new THREE.Group();
         tileGroup.position.set(x, 0, z);
 
+        // Burnished gold bezel collar
         const rimMesh = new THREE.Mesh(this.rimGeo, rimMat);
-        rimMesh.position.y = -HEX_THICKNESS * 0.22;
+        rimMesh.position.y = -0.18;
         rimMesh.receiveShadow = true;
         tileGroup.add(rimMesh);
 
-        const topMesh = new THREE.Mesh(this.topGeo, topMat);
-        topMesh.position.y = -HEX_THICKNESS * 0.275 + 0.04;
-        topMesh.receiveShadow = true;
-        tileGroup.add(topMesh);
-
-        const underMesh = new THREE.Mesh(this.underGeo, this.underMat);
-        underMesh.name = 'underside';
-        underMesh.rotation.x = Math.PI;
-        underMesh.position.y = -HEX_THICKNESS * 1.12;
-        tileGroup.add(underMesh);
+        // Seamless thick stone monolith ([side, top, bottom])
+        const monolithMesh = new THREE.Mesh(this.monolithGeo, [this.sideMat, topMat, this.underMat]);
+        monolithMesh.position.y = -0.97;
+        monolithMesh.receiveShadow = true;
+        tileGroup.add(monolithMesh);
 
         this.group.add(tileGroup);
 
@@ -154,8 +188,10 @@ export class HexArena {
           dropAt: null,
           y: 0,
           vy: 0,
-          tiltX: (Math.random() - 0.5) * 2.2,
-          tiltZ: (Math.random() - 0.5) * 2.2,
+          tiltX: (Math.random() - 0.5) * 1.9,
+          tiltZ: (Math.random() - 0.5) * 1.9,
+          baseTopColor: colors.top,
+          baseRimColor: colors.rim,
           group: tileGroup,
           rimMat,
           topMat,
@@ -169,12 +205,9 @@ export class HexArena {
     }
   }
 
-  /** Hide the cone undersides (91 draw calls) on lower quality tiers; they are rarely visible from above. */
-  public setUndersideVisible(visible: boolean): void {
-    for (const tile of this.tiles.values()) {
-      const under = tile.group.getObjectByName('underside');
-      if (under) under.visible = visible;
-    }
+  /** Retained for quality-tier API compatibility (monoliths are already merged into 1 lightweight mesh). */
+  public setUndersideVisible(_visible: boolean): void {
+    // No-op: thick stone monoliths are already baked into a single lightweight multi-material mesh.
   }
 
   public reset(): void {
@@ -188,14 +221,13 @@ export class HexArena {
       tile.group.position.set(tile.x, 0, tile.z);
       tile.group.rotation.set(0, 0, 0);
 
-      const accent = this.getRingAccentColor(tile.ring);
-      tile.rimMat.color.setHex(accent);
-      tile.rimMat.emissive.setHex(accent);
-      tile.rimMat.emissiveIntensity = 0.95;
+      tile.rimMat.color.setHex(tile.baseRimColor);
+      tile.rimMat.emissive.setHex(tile.ring === 0 ? 0x6b4b15 : 0x000000);
+      tile.rimMat.emissiveIntensity = tile.ring === 0 ? 0.25 : 0;
 
-      tile.topMat.color.setHex(tile.ring === 0 ? 0x28234a : 0x1d1838);
-      tile.topMat.emissive.setHex(accent);
-      tile.topMat.emissiveIntensity = tile.ring === 0 ? 0.16 : 0.06;
+      tile.topMat.color.setHex(tile.baseTopColor);
+      tile.topMat.emissive.setHex(0x000000);
+      tile.topMat.emissiveIntensity = 0;
     }
   }
 
@@ -219,31 +251,28 @@ export class HexArena {
       }
 
       if (tile.phase === 'intact') {
-        // Gentle center glow breathing
         if (tile.ring === 0) {
-          tile.rimMat.emissiveIntensity = 1.05 + Math.sin(elapsedSec * 2.8) * 0.2;
+          tile.rimMat.emissiveIntensity = 0.22 + Math.sin(elapsedSec * 2.4) * 0.1;
         }
       } else if (tile.phase === 'warning' && tile.warnAt !== null && tile.dropAt !== null) {
         const span = Math.max(1, tile.dropAt - tile.warnAt);
         const progress = Math.min(1, Math.max(0, (nowEpochMs - tile.warnAt) / span));
-        const flashRate = 7 + progress * 18;
+        const flashRate = 7 + progress * 17;
         const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * flashRate);
 
-        // Transition amber -> urgent crimson red
-        const warnColor = new THREE.Color().lerpColors(
-          new THREE.Color(0xffaa00),
-          new THREE.Color(0xff1e38),
-          progress
-        );
+        // Darken basalt slightly like scorched volcanic rock while incandescent white-gold fissures blaze!
+        this.rimDarkScratch.setHex(tile.baseTopColor).lerp(new THREE.Color(0x28262a), 0.38 + progress * 0.25);
+        tile.topMat.color.copy(this.rimDarkScratch);
 
-        tile.rimMat.color.copy(warnColor);
-        tile.rimMat.emissive.copy(warnColor);
-        tile.rimMat.emissiveIntensity = 1.1 + pulse * 1.4;
+        this.warnColorScratch.setHex(0xffa438).lerp(new THREE.Color(0xff4218), progress);
+        tile.topMat.emissive.copy(this.warnColorScratch);
+        tile.topMat.emissiveIntensity = 1.35 + pulse * 1.65;
 
-        tile.topMat.emissive.copy(warnColor);
-        tile.topMat.emissiveIntensity = 0.25 + pulse * 0.45;
+        // Heated bronze bezel glows realistically at crevices rather than turning flat orange paint
+        tile.rimMat.color.setHex(0x6e4226);
+        tile.rimMat.emissive.copy(this.warnColorScratch);
+        tile.rimMat.emissiveIntensity = 0.65 + pulse * 0.95;
 
-        // Shake jitter right before falling
         const shake = (0.04 + progress * 0.14) * (0.4 + pulse * 0.6);
         tile.group.position.set(
           tile.x + (Math.random() - 0.5) * shake,
@@ -257,8 +286,9 @@ export class HexArena {
         tile.group.rotation.x += tile.tiltX * dt;
         tile.group.rotation.z += tile.tiltZ * dt;
 
-        tile.rimMat.emissiveIntensity = Math.max(0.1, tile.rimMat.emissiveIntensity - dt * 1.5);
-        if (tile.y < -30) {
+        tile.rimMat.emissiveIntensity = Math.max(0.08, tile.rimMat.emissiveIntensity - dt * 1.4);
+        tile.topMat.emissiveIntensity = Math.max(0.25, tile.topMat.emissiveIntensity - dt * 1.0);
+        if (tile.y < -36) {
           tile.phase = 'gone';
           tile.group.visible = false;
         }
@@ -266,10 +296,6 @@ export class HexArena {
     }
   }
 
-  /**
-   * Checks whether a world (x, z) coordinate is supported by an intact or warning tile.
-   * Uses a slight forgiveness margin so hover-crafts can skim edges cleanly.
-   */
   public isSupported(x: number, z: number): boolean {
     const { q, r } = worldToAxialRound(x, z);
     const tile = this.tiles.get(hexKey(q, r));
@@ -281,7 +307,6 @@ export class HexArena {
       }
     }
 
-    // Check immediate neighbors for forgiving edge hover
     const neighbors = [
       [1, 0],
       [-1, 0],
@@ -333,7 +358,6 @@ export class HexArena {
       const angle = (i / safeCount) * Math.PI * 2;
       const x = Math.cos(angle) * spawnDist;
       const z = Math.sin(angle) * spawnDist;
-      // Face inward toward (0, 0) where craft forward is (-sin(yaw), -cos(yaw))
       const yaw = Math.atan2(x, z);
       points.push({ x, z, yaw });
     }

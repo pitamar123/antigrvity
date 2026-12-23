@@ -252,7 +252,7 @@ export const App: React.FC = () => {
       : 'Arena';
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#120d26]">
+    <div className="relative h-full w-full overflow-hidden bg-[#182334]">
       {/* Fullscreen Three.js Canvas */}
       <div ref={mountRef} className="fixed inset-0 h-full w-full" />
 
