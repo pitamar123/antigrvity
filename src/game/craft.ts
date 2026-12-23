@@ -226,6 +226,11 @@ export class HoverCraftRig {
     this.nametagSprite.visible = visible;
   }
 
+  /** Per-craft point lights are very costly in fragment shaders; only enable on high-end quality. */
+  public setUnderGlowEnabled(enabled: boolean): void {
+    this.underGlowLight.visible = enabled;
+  }
+
   private createNametagSprite(nickname: string, colorHex: string, isHost: boolean): THREE.Sprite {
     const canvas = document.createElement('canvas');
     canvas.width = 512;

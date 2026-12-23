@@ -132,10 +132,10 @@ export class HexArena {
         const topMesh = new THREE.Mesh(this.topGeo, topMat);
         topMesh.position.y = -HEX_THICKNESS * 0.275 + 0.04;
         topMesh.receiveShadow = true;
-        topMesh.castShadow = true;
         tileGroup.add(topMesh);
 
         const underMesh = new THREE.Mesh(this.underGeo, this.underMat);
+        underMesh.name = 'underside';
         underMesh.rotation.x = Math.PI;
         underMesh.position.y = -HEX_THICKNESS * 1.12;
         tileGroup.add(underMesh);
@@ -166,6 +166,14 @@ export class HexArena {
         list.push(tile);
         this.ringTiles.set(ring, list);
       }
+    }
+  }
+
+  /** Hide the cone undersides (91 draw calls) on lower quality tiers; they are rarely visible from above. */
+  public setUndersideVisible(visible: boolean): void {
+    for (const tile of this.tiles.values()) {
+      const under = tile.group.getObjectByName('underside');
+      if (under) under.visible = visible;
     }
   }
 

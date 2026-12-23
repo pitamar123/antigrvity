@@ -49,6 +49,8 @@ import {
 } from './physics';
 import { SkyboxEnvironment } from './skybox';
 
+export type QualityTier = 'high' | 'medium' | 'low';
+
 export interface EngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onSendPose: (pose: PosePacket) => void;
@@ -132,6 +134,11 @@ export class SkycrashEngine {
   private shakeTrauma = 0;
   private currentFov = 60;
   private lowPower = false;
+  private quality: QualityTier = 'high';
+  private adaptiveQuality = true;
+  private perfFrames = 0;
+  private perfAccum = 0;
+  private perfWarmup = 0;
   private spectateTargetId: string | null = null; // null = wide arena overview
 
   private resizeObserver: ResizeObserver;
@@ -155,7 +162,8 @@ export class SkycrashEngine {
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.lowPower ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Soft PCF is noticeably more expensive; use basic PCF on touch devices
+    this.renderer.shadowMap.type = this.lowPower ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
@@ -192,8 +200,66 @@ export class SkycrashEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
+    // Pick a starting quality tier (override with ?quality=low|medium|high). Auto-downgrades if FPS is low.
+    const forced = new URLSearchParams(window.location.search).get('quality');
+    let startTier: QualityTier = 'high';
+    if (forced === 'low' || forced === 'medium' || forced === 'high') {
+      startTier = forced;
+      this.adaptiveQuality = false;
+    } else if (this.lowPower) {
+      const cores = navigator.hardwareConcurrency || 8;
+      startTier = cores <= 4 ? 'low' : 'medium';
+    }
+    this.applyQuality(startTier);
+
     this.lastFrameTime = performance.now();
     this.loop();
+  }
+
+  public getQuality(): QualityTier {
+    return this.quality;
+  }
+
+  /** Quality tiers: high = full effects, medium = cheaper pixels/shadows/no point lights, low = no bloom/shadows. */
+  private applyQuality(tier: QualityTier): void {
+    this.quality = tier;
+    const dpr = window.devicePixelRatio || 1;
+    const cap = tier === 'high' ? (this.lowPower ? 1.5 : 2) : tier === 'medium' ? 1.25 : 1;
+    const ratio = Math.min(dpr, cap);
+    this.renderer.setPixelRatio(ratio);
+    this.composer.setPixelRatio(ratio);
+
+    this.skybox.setShadowQuality(tier === 'high' ? (this.lowPower ? 1024 : 2048) : tier === 'medium' ? 1024 : 0);
+    this.arena.setUndersideVisible(tier === 'high');
+
+    const glow = tier === 'high';
+    this.previewRig.setUnderGlowEnabled(glow);
+    for (const rig of this.rigs.values()) rig.setUnderGlowEnabled(glow);
+
+    this.perfFrames = 0;
+    this.perfAccum = 0;
+    this.perfWarmup = 120;
+    this.handleResize();
+  }
+
+  /** Steps quality down when the average frame time stays too high. Never steps back up (avoids flip-flopping). */
+  private monitorPerformance(frameMs: number): void {
+    if (!this.adaptiveQuality || this.quality === 'low') return;
+    if (frameMs > 250) return; // tab switch / one-off hitch
+    if (this.perfWarmup > 0) {
+      this.perfWarmup--;
+      return;
+    }
+    this.perfAccum += frameMs;
+    this.perfFrames++;
+    if (this.perfFrames >= 60) {
+      const avg = this.perfAccum / this.perfFrames;
+      this.perfFrames = 0;
+      this.perfAccum = 0;
+      if (avg > 26) {
+        this.applyQuality(this.quality === 'high' ? 'medium' : 'low');
+      }
+    }
   }
 
   private handleResize(): void {
@@ -492,6 +558,7 @@ export class SkycrashEngine {
         elapsed: 0,
       });
       this.scene.add(rig.root);
+      rig.setUnderGlowEnabled(this.quality === 'high');
       this.rigs.set(id, rig);
 
       if (profile.isBot) {
@@ -589,8 +656,10 @@ export class SkycrashEngine {
     this.rafId = requestAnimationFrame(this.loop);
 
     const nowPerf = performance.now();
-    const rawDt = Math.min(0.05, (nowPerf - this.lastFrameTime) / 1000);
+    const frameMs = nowPerf - this.lastFrameTime;
+    const rawDt = Math.min(0.05, frameMs / 1000);
     this.lastFrameTime = nowPerf;
+    this.monitorPerformance(frameMs);
     this.elapsedSec += rawDt;
 
     this.accumulator += rawDt;
@@ -600,9 +669,14 @@ export class SkycrashEngine {
     }
 
     this.renderUpdate(rawDt, nowPerf, Date.now());
-    this.composer.render();
+    if (this.quality === 'low') {
+      // Skip post-processing entirely (tone mapping is applied by the renderer directly)
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.composer.render();
+    }
 
-    if (nowPerf - this.lastHudEmit > 65) {
+    if (nowPerf - this.lastHudEmit > (this.quality === 'high' ? 65 : 100)) {
       this.lastHudEmit = nowPerf;
       this.emitHudNow();
     }

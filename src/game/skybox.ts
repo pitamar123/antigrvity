@@ -94,6 +94,8 @@ export class SkyboxEnvironment {
           col += vec3(0.9, 0.95, 1.0) * stars;
 
           gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }
       `,
     });
@@ -268,6 +270,20 @@ export class SkyboxEnvironment {
         rotSpeed: (idx % 2 === 0 ? 1 : -1) * 0.035,
       });
     });
+  }
+
+  /** size 0 disables the sun shadow pass entirely. */
+  public setShadowQuality(size: number): void {
+    if (size <= 0) {
+      this.sunLight.castShadow = false;
+      return;
+    }
+    this.sunLight.castShadow = true;
+    if (this.sunLight.shadow.mapSize.width !== size) {
+      this.sunLight.shadow.mapSize.set(size, size);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
   }
 
   public update(dt: number, elapsed: number): void {
