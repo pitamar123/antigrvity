@@ -88,3 +88,93 @@
 .animate-slide-in {
   animation: slideInRight 0.25s ease-out forwards;
 }
+
+/* ============================================================================
+   CYBERPUNK 2077 + RGB NEON UI UTILITIES (GPU-composited, zero JS overhead)
+   ============================================================================ */
+
+.cyber-cut {
+  clip-path: polygon(
+    14px 0,
+    100% 0,
+    100% calc(100% - 14px),
+    calc(100% - 14px) 100%,
+    0 100%,
+    0 14px
+  );
+}
+
+.cyber-cut-sm {
+  clip-path: polygon(
+    8px 0,
+    100% 0,
+    100% calc(100% - 8px),
+    calc(100% - 8px) 100%,
+    0 100%,
+    0 8px
+  );
+}
+
+.cyber-cut-lg {
+  clip-path: polygon(
+    20px 0,
+    100% 0,
+    100% calc(100% - 20px),
+    calc(100% - 20px) 100%,
+    0 100%,
+    0 20px
+  );
+}
+
+.cyber-scanlines {
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(0, 240, 255, 0.03) 0px,
+    rgba(0, 240, 255, 0.03) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+.cyber-glitch-title {
+  text-shadow:
+    -2px 0 rgba(0, 240, 255, 0.85),
+    2px 0 rgba(255, 0, 85, 0.85),
+    0 0 26px rgba(252, 238, 10, 0.45);
+}
+
+.cyber-glitch-subtle {
+  text-shadow:
+    -1px 0 rgba(0, 240, 255, 0.65),
+    1px 0 rgba(255, 0, 85, 0.65);
+}
+
+@keyframes rgbSpin {
+  0% {
+    filter: hue-rotate(0deg);
+  }
+  100% {
+    filter: hue-rotate(360deg);
+  }
+}
+
+.animate-rgb-chroma {
+  background: conic-gradient(from 0deg, #ff0055, #fcee0a, #39ff14, #00f0ff, #9d00ff, #ff0055);
+  animation: rgbSpin 3.6s linear infinite;
+}
+
+@keyframes rgbBarFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.animate-rgb-bar {
+  background: linear-gradient(90deg, #ff0055, #fcee0a, #00f0ff, #9d00ff, #ff0055);
+  background-size: 200% 100%;
+  animation: rgbBarFlow 3.2s linear infinite;
+}
+

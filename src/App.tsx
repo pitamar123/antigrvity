@@ -410,9 +410,11 @@ export const App: React.FC = () => {
   const showCountdown = hud.phase === 'countdown' || hud.isKickoffCountdown;
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#182334]">
+    <div className="relative h-full w-full overflow-hidden bg-[#07070D]">
       {/* Fullscreen Three.js Canvas */}
       <div ref={mountRef} className="fixed inset-0 h-full w-full" />
+      {/* Ultra-lightweight Cyberpunk hologram scanline sheen (pure CSS, zero JS cost) */}
+      <div className="cyber-scanlines pointer-events-none fixed inset-0 z-10 opacity-45" />
 
       {/* Title / Lobby Overlay */}
       {inLobby && (

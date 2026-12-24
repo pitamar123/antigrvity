@@ -3,29 +3,87 @@ import type { PowerUpType, SkycrashMatchScaling } from '../types/game';
 export const MAX_PLAYERS = 10;
 export const TRYSTERO_APP_ID = 'pitamar123-skycrash-arena-v1';
 
+export const RGB_CHROMA_TOKEN = 'rgb-chroma';
+
+export function isRgbChroma(color: string | null | undefined): boolean {
+  return Boolean(color && color.toLowerCase() === RGB_CHROMA_TOKEN);
+}
+
+/**
+ * Samples a vibrant, high-contrast Cyberpunk RGB rainbow hex string for a given time.
+ */
+export function sampleRgbChromaHex(elapsedSec: number, phaseOffset = 0): string {
+  const h = ((elapsedSec * 0.24 + phaseOffset) % 1 + 1) % 1;
+  const s = 1.0;
+  const l = 0.54;
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue2rgb = (t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const r = Math.round(hue2rgb(h + 1 / 3) * 255);
+  const g = Math.round(hue2rgb(h) * 255);
+  const b = Math.round(hue2rgb(h - 1 / 3) * 255);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
+/**
+ * Returns a valid hex color for canvas / Three.js / text usage (resolving rgb-chroma smoothly).
+ */
+export function resolveNeonHex(color: string | null | undefined, elapsedSec = 0, phaseOffset = 0): string {
+  if (!color) return '#00F0FF';
+  if (isRgbChroma(color)) return sampleRgbChromaHex(elapsedSec, phaseOffset);
+  return color;
+}
+
+/**
+ * CSS background string for color swatches & roster badges (animated rainbow gradient for rgb-chroma).
+ */
+export function getNeonSwatchBackground(color: string): string {
+  if (isRgbChroma(color)) {
+    return 'conic-gradient(from 0deg, #FF0055, #FCEE0A, #39FF14, #00F0FF, #9D00FF, #FF0055)';
+  }
+  return color;
+}
+
+/**
+ * Crisp readable text color for UI badges/kill-feed (maps rgb-chroma to electric cyan).
+ */
+export function getUiTextColor(color: string | null | undefined): string {
+  if (!color) return '#00F0FF';
+  if (isRgbChroma(color)) return '#FCEE0A';
+  return color;
+}
+
 export const NEON_COLORS = [
-  { name: 'Aegean Cyan', hex: '#14b8d4' },
-  { name: 'Corsa Red', hex: '#d9323e' },
-  { name: 'Imperial Gold', hex: '#e5a823' },
-  { name: 'Emerald GT', hex: '#18b87a' },
-  { name: 'Cobalt Blue', hex: '#2f74e8' },
-  { name: 'Sunset Copper', hex: '#e3642b' },
-  { name: 'Royal Amethyst', hex: '#884be6' },
-  { name: 'Crimson Rose', hex: '#d43382' },
-  { name: 'Racing Lime', hex: '#76c418' },
-  { name: 'Pearl Silver', hex: '#cfd8e3' },
+  { name: 'RGB Chroma', hex: RGB_CHROMA_TOKEN },
+  { name: 'Cyber Yellow', hex: '#FCEE0A' },
+  { name: 'Electric Cyan', hex: '#00F0FF' },
+  { name: 'Hot Magenta', hex: '#FF0055' },
+  { name: 'Acid Purple', hex: '#9D00FF' },
+  { name: 'Plasma Lime', hex: '#39FF14' },
+  { name: 'Hyper Orange', hex: '#FF6B00' },
+  { name: 'Neon Pink', hex: '#FF2EF5' },
+  { name: 'Cobalt Pulse', hex: '#2B6CFF' },
+  { name: 'Cyber Chrome', hex: '#E6F7FF' },
 ] as const;
 
 export const BOT_ROSTER = [
-  { nickname: 'Valkyrie', color: '#d9323e' },
-  { nickname: 'Stratos', color: '#e5a823' },
-  { nickname: 'Zephyr', color: '#18b87a' },
-  { nickname: 'Helios', color: '#e3642b' },
-  { nickname: 'Nebula', color: '#884be6' },
-  { nickname: 'Orion', color: '#2f74e8' },
-  { nickname: 'Aether', color: '#d43382' },
-  { nickname: 'Kestrel', color: '#76c418' },
-  { nickname: 'Titan', color: '#cfd8e3' },
+  { nickname: 'Valkyrie', color: '#FF0055' },
+  { nickname: 'Stratos', color: '#FCEE0A' },
+  { nickname: 'Zephyr', color: '#00F0FF' },
+  { nickname: 'Helios', color: '#FF6B00' },
+  { nickname: 'Nebula', color: '#9D00FF' },
+  { nickname: 'Orion', color: RGB_CHROMA_TOKEN },
+  { nickname: 'Aether', color: '#FF2EF5' },
+  { nickname: 'Kestrel', color: '#39FF14' },
+  { nickname: 'Titan', color: '#2B6CFF' },
 ] as const;
 
 // Dynamic SKYCRASH Hex Arena (pre-instanced up to 11 rings = 397 tiles; lobby default = 10 rings)
@@ -93,10 +151,28 @@ export function computeSkycrashScaling(rawCount: number): SkycrashMatchScaling {
     tileWarningDurationMs: Math.round(lerp(5_200, 8_800)),
     knockbackMult: Number(lerp(1.08, 0.78).toFixed(3)),
     damageMult: Number(lerp(1.12, 0.76).toFixed(3)),
-    powerUpIntervalMs: Math.round(lerp(6_200, 3_100)),
-    maxActivePowerUps: Math.round(lerp(4, 9)),
+    powerUpIntervalMs: Math.round(lerp(5_600, 1_850)),
+    maxActivePowerUps: Math.round(lerp(3, 14)),
     arenaEventInitialDelayMs: Math.round(lerp(11_000, 18_500)),
     arenaEventIntervalMs: Math.round(lerp(19_000, 28_000)),
+  };
+}
+
+/**
+ * Scales SKYBALL power-up spawn cadence, active pad cap, and burst count
+ * based on total participant count (2..10 players or players + bots).
+ */
+export function computeSkyballPowerUpScaling(rawCount: number): {
+  maxActivePowerUps: number;
+  powerUpIntervalMs: number;
+  spawnBurst: number;
+} {
+  const count = Math.max(1, Math.min(MAX_PLAYERS, Math.round(rawCount)));
+  const t = Math.max(0, Math.min(1, (count - 2) / 8));
+  return {
+    maxActivePowerUps: Math.round(2 + t * 6), // 2 (1v1) -> 5 (3v3) -> 8 (5v5)
+    powerUpIntervalMs: Math.round(8_200 - t * 5_000), // 8.2s (1v1) -> 3.2s (5v5)
+    spawnBurst: count >= 7 ? 2 : 1,
   };
 }
 
@@ -152,37 +228,37 @@ export const POWERUP_META: Record<
   shockwave: {
     label: 'Shockwave',
     shortLabel: 'SHOCK',
-    color: '#1ad4f5',
+    color: '#00F0FF',
     description: 'Massive radial blast — launches rivals & rockets the SKYBALL!',
   },
   super_boost: {
     label: 'Turbo Overdrive',
     shortLabel: 'TURBO',
-    color: '#ffc42e',
+    color: '#FCEE0A',
     description: '5.5s hyper-speed ram, 2.1× knockback & 50% ramming armor',
   },
   shield: {
     label: 'Aegis Shield',
     shortLabel: 'SHIELD',
-    color: '#18e09e',
+    color: '#00FF9F',
     description: '6s invulnerable dome — stops slides & bounces attackers!',
   },
   heavy_armor: {
     label: 'Titan Armor',
     shortLabel: 'ARMOR',
-    color: '#94a3b8',
+    color: '#CBD5E1',
     description: '8.5s juggernaut plating — 70% knockback resistance & +45% ram force',
   },
   anchor: {
     label: 'Heavy Anchor',
     shortLabel: 'ANCHOR',
-    color: '#c06cff',
+    color: '#9D00FF',
     description: '7s gravity anchor — 80% knockback resist & pulls nearby rivals in!',
   },
   repair: {
     label: 'Repair Orb',
     shortLabel: 'REPAIR',
-    color: '#4ade80',
+    color: '#39FF14',
     description: 'Restores Hull Stability (-45% damage) & refills Boost to 100%!',
   },
 };
@@ -209,13 +285,13 @@ export const TEAM_COLORS = {
   cyan: {
     name: 'Team Cyan',
     short: 'CYAN',
-    hex: '#00e5ff',
-    dark: '#0c3b4d',
+    hex: '#00F0FF',
+    dark: '#06202B',
   },
   orange: {
     name: 'Team Orange',
     short: 'ORANGE',
-    hex: '#ff7a1a',
-    dark: '#4d220a',
+    hex: '#FF6B00',
+    dark: '#381305',
   },
 } as const;

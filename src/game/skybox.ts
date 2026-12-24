@@ -227,29 +227,105 @@ export class SkyboxEnvironment {
     this.rimLight.color.setHex(mapDef.rimColor);
     this.rimLight.intensity = mapDef.rimIntensity;
 
-    // Build shared parameterized sky dome + map-specific abyss & landmark architecture
+    // Build shared parameterized sky dome + map-specific abyss, distant glowing megacity skyline & landmark architecture
     this.createSkyDome(mapDef, sunDir);
     this.createAbyssSea(mapDef);
+    this.buildMegacitySkyline(mapDef);
 
     if (mapDef.id === 'sky_colosseum') {
       this.buildRomanColosseum(sunDir);
-      this.createVolumetricSunbeams(0xffd282);
-      this.createFloatingMotes(0xffe2a2, 0.45, false);
+      this.createVolumetricSunbeams(0xfcee0a);
+      this.createFloatingMotes(0x00f0ff, 0.46, true);
     } else if (mapDef.id === 'sunset_skycore') {
       this.buildSunsetSkycoreScenery();
-      this.createVolumetricSunbeams(0xffb478);
-      this.createFloatingMotes(0xffd5a6, 0.45, false);
+      this.createVolumetricSunbeams(0xff0055);
+      this.createFloatingMotes(0xfcee0a, 0.46, true);
     } else if (mapDef.id === 'cyber_neon') {
       this.buildCyberNeonScenery();
-      this.createFloatingMotes(0x28f0ff, 0.36, true);
+      this.createVolumetricSunbeams(0x00f0ff);
+      this.createFloatingMotes(0x00f0ff, 0.42, true);
     } else if (mapDef.id === 'glacier_peaks') {
       this.buildGlacierPeaksScenery();
       this.createAuroraCurtains();
-      this.createFloatingMotes(0xe6faff, 0.42, true);
+      this.createFloatingMotes(0x00ffcc, 0.44, true);
     } else if (mapDef.id === 'volcanic_forge') {
       this.buildVolcanicForgeScenery();
-      this.createFloatingMotes(0xff7824, 0.48, true);
+      this.createFloatingMotes(0xff6b00, 0.5, true);
     }
+  }
+
+  /**
+   * Distant glowing Cyberpunk megacity / neon horizon silhouettes ringing the far horizon
+   * at R~152..188. Rendered in just 2 InstancedMesh draw calls (zero shadows) so every map
+   * gets futuristic skyline depth with virtually zero FPS cost.
+   */
+  private buildMegacitySkyline(mapDef: MapDefinition): void {
+    const TOWER_COUNT = this.lowPower ? 36 : 56;
+    const dummy = new THREE.Object3D();
+    const colorScratch = new THREE.Color();
+
+    const towerGeo = this.trackGeo(new THREE.BoxGeometry(10, 76, 10));
+    const towerMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x080812,
+        fog: true,
+      })
+    );
+
+    const neonStripGeo = this.trackGeo(new THREE.BoxGeometry(10.35, 3.2, 10.35));
+    const neonStripMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        fog: true,
+      })
+    );
+
+    const towerInst = new THREE.InstancedMesh(towerGeo, towerMat, TOWER_COUNT);
+    const stripInst = new THREE.InstancedMesh(neonStripGeo, neonStripMat, TOWER_COUNT * 2);
+
+    const [cA, cB, cC] = mapDef.skylineNeonColors;
+    const palette = [cA, cB, cC];
+
+    let sIdx = 0;
+    for (let i = 0; i < TOWER_COUNT; i++) {
+      const a = (i / TOWER_COUNT) * Math.PI * 2 + ((i * 19) % 7) * 0.015;
+      const dist = 152 + ((i * 23) % 4) * 11;
+      const wScale = 0.72 + ((i * 11) % 5) * 0.24;
+      const hScale = 0.65 + ((i * 17) % 6) * 0.28;
+      const baseY = -28 + hScale * 34;
+      const rotY = -a + Math.PI / 2;
+
+      const x = Math.cos(a) * dist;
+      const z = Math.sin(a) * dist;
+
+      dummy.position.set(x, baseY, z);
+      dummy.rotation.set(0, rotY, 0);
+      dummy.scale.set(wScale, hScale, wScale);
+      dummy.updateMatrix();
+      towerInst.setMatrixAt(i, dummy.matrix);
+
+      // Crown neon billboard band near skyscraper top
+      const topY = baseY + 35.5 * hScale;
+      dummy.position.set(x, topY, z);
+      dummy.scale.set(wScale * 1.02, 0.7 + (i % 3) * 0.35, wScale * 1.02);
+      dummy.updateMatrix();
+      stripInst.setMatrixAt(sIdx, dummy.matrix);
+      colorScratch.setHex(palette[i % 3]);
+      stripInst.setColorAt(sIdx++, colorScratch);
+
+      // Mid-tower neon window/accent strip
+      dummy.position.set(x, topY - 12 * hScale, z);
+      dummy.scale.set(wScale * 1.01, 0.32, wScale * 1.01);
+      dummy.updateMatrix();
+      stripInst.setMatrixAt(sIdx, dummy.matrix);
+      colorScratch.setHex(palette[(i + 1) % 3]);
+      stripInst.setColorAt(sIdx++, colorScratch);
+    }
+
+    towerInst.instanceMatrix.needsUpdate = true;
+    stripInst.instanceMatrix.needsUpdate = true;
+    if (stripInst.instanceColor) stripInst.instanceColor.needsUpdate = true;
+    this.worldGroup.add(towerInst, stripInst);
   }
 
   private createSkyDome(mapDef: MapDefinition, sunDir: THREE.Vector3): void {
@@ -576,34 +652,51 @@ export class SkyboxEnvironment {
   private buildCyberNeonScenery(): void {
     const dummy = new THREE.Object3D();
     const darkTowerMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x101326, roughness: 0.32, metalness: 0.82 })
+      new THREE.MeshStandardMaterial({ color: 0x090a16, roughness: 0.28, metalness: 0.86 })
     );
     const cyanGlowMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x00f0ff,
-        emissive: 0x00e5ff,
-        emissiveIntensity: 1.85,
-        roughness: 0.2,
+        emissive: 0x00f0ff,
+        emissiveIntensity: 2.15,
+        roughness: 0.16,
       })
     );
     const magentaGlowMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xff2eb0,
-        emissive: 0xff2299,
-        emissiveIntensity: 1.85,
-        roughness: 0.2,
+        color: 0xff0055,
+        emissive: 0xff0055,
+        emissiveIntensity: 2.15,
+        roughness: 0.16,
+      })
+    );
+    const yellowGlowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfcee0a,
+        emissive: 0xfcee0a,
+        emissiveIntensity: 2.1,
+        roughness: 0.18,
+      })
+    );
+    const purpleGlowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x9d00ff,
+        emissive: 0x9d00ff,
+        emissiveIntensity: 2.0,
+        roughness: 0.18,
       })
     );
 
-    // 24 cyber megastructure towers with glowing vertical cyan/magenta strips (InstancedMesh)
+    // 24 cyber megastructure towers with glowing vertical cyan/magenta/yellow strips (InstancedMesh)
     const towerGeo = this.trackGeo(new THREE.BoxGeometry(5.5, 58, 5.5));
-    const stripGeo = this.trackGeo(new THREE.BoxGeometry(0.42, 54, 5.9));
-    const capGeo = this.trackGeo(new THREE.BoxGeometry(6.2, 0.7, 6.2));
+    const stripGeo = this.trackGeo(new THREE.BoxGeometry(0.46, 54, 5.95));
+    const capGeo = this.trackGeo(new THREE.BoxGeometry(6.35, 0.8, 6.35));
 
     const towerInst = new THREE.InstancedMesh(towerGeo, darkTowerMat, 24);
-    const cyanStripInst = new THREE.InstancedMesh(stripGeo, cyanGlowMat, 12);
-    const magStripInst = new THREE.InstancedMesh(stripGeo, magentaGlowMat, 12);
-    const capInst = new THREE.InstancedMesh(capGeo, cyanGlowMat, 24);
+    const cyanStripInst = new THREE.InstancedMesh(stripGeo, cyanGlowMat, 8);
+    const magStripInst = new THREE.InstancedMesh(stripGeo, magentaGlowMat, 8);
+    const yelStripInst = new THREE.InstancedMesh(stripGeo, yellowGlowMat, 8);
+    const capInst = new THREE.InstancedMesh(capGeo, yellowGlowMat, 24);
 
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
@@ -618,10 +711,12 @@ export class SkyboxEnvironment {
       dummy.updateMatrix();
       towerInst.setMatrixAt(i, dummy.matrix);
 
-      if (i % 2 === 0) {
-        cyanStripInst.setMatrixAt(i >> 1, dummy.matrix);
+      if (i % 3 === 0) {
+        cyanStripInst.setMatrixAt(Math.floor(i / 3), dummy.matrix);
+      } else if (i % 3 === 1) {
+        magStripInst.setMatrixAt(Math.floor(i / 3), dummy.matrix);
       } else {
-        magStripInst.setMatrixAt(i >> 1, dummy.matrix);
+        yelStripInst.setMatrixAt(Math.floor(i / 3), dummy.matrix);
       }
 
       dummy.position.set(Math.cos(a) * r, baseY + 29 * hScale, Math.sin(a) * r);
@@ -629,14 +724,15 @@ export class SkyboxEnvironment {
       dummy.updateMatrix();
       capInst.setMatrixAt(i, dummy.matrix);
     }
-    this.worldGroup.add(towerInst, cyanStripInst, magStripInst, capInst);
+    this.worldGroup.add(towerInst, cyanStripInst, magStripInst, yelStripInst, capInst);
 
     // Overhead holographic neon rings framing the cyber arena
     for (const [rad, y, mat, spd] of [
-      [80, 20, cyanGlowMat, 0.04],
-      [90, 32, magentaGlowMat, -0.03],
+      [80, 19, cyanGlowMat, 0.045],
+      [88, 29, yellowGlowMat, -0.032],
+      [96, 39, purpleGlowMat, 0.025],
     ] as const) {
-      const holo = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(rad, 0.42, 6, 48)), mat);
+      const holo = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(rad, 0.44, 6, 48)), mat);
       holo.rotation.x = Math.PI / 2;
       holo.position.y = y;
       this.worldGroup.add(holo);

@@ -22,7 +22,13 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react';
-import { computeSkycrashScaling, MAX_PLAYERS, NEON_COLORS } from '../game/constants';
+import {
+  computeSkycrashScaling,
+  getNeonSwatchBackground,
+  isRgbChroma,
+  MAX_PLAYERS,
+  NEON_COLORS,
+} from '../game/constants';
 import { buildInviteLink, normalizeRoomCode } from '../net/room';
 import type { GameMode, QualityTier, SkyballDurationMin } from '../types/game';
 import type { RoomStatusSnapshot } from '../types/net';
@@ -153,18 +159,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       {/* Top Brand Header */}
       <div className="flex shrink-0 items-start justify-between gap-3">
         <div className="pointer-events-auto flex flex-col items-start">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#111622]/65 px-3 py-1 text-[10px] font-medium tracking-wider text-amber-300 uppercase backdrop-blur-md sm:text-xs [@media(max-height:500px)]:hidden">
-            <Sparkles className="h-3.5 w-3.5" />
-            2 Full 3D Games · 5 Worlds · Serverless P2P
+          <div className="cyber-cut-sm inline-flex items-center gap-2 border border-[#FCEE0A]/60 bg-[#07070D]/85 px-3 py-1 text-[10px] font-black tracking-[0.2em] text-[#FCEE0A] uppercase backdrop-blur-md sm:text-xs [@media(max-height:500px)]:hidden">
+            <Sparkles className="h-3.5 w-3.5 text-[#00F0FF]" />
+            2077 EDITION // 2 GAMES · 5 NEON WORLDS · P2P
           </div>
           <div className="relative mt-1.5 inline-block [@media(max-height:500px)]:mt-0">
-            <div className="pointer-events-none absolute -inset-x-4 -inset-y-2 rounded-2xl bg-[radial-gradient(ellipse_at_center,rgba(12,16,26,0.72)_0%,rgba(12,16,26,0)_74%)]" />
-            <h1 className="font-display relative bg-gradient-to-r from-amber-200 via-amber-50 to-amber-300 bg-clip-text text-3xl font-black tracking-wider text-transparent [filter:drop-shadow(0_3px_10px_rgba(8,10,18,0.96))] sm:text-5xl [@media(max-height:500px)]:text-2xl">
+            <div className="pointer-events-none absolute -inset-x-4 -inset-y-2 bg-[radial-gradient(ellipse_at_center,rgba(7,7,13,0.86)_0%,rgba(7,7,13,0)_76%)]" />
+            <h1 className="font-display cyber-glitch-title relative text-3xl font-black tracking-[0.14em] text-[#FCEE0A] uppercase sm:text-5xl [@media(max-height:500px)]:text-2xl">
               SKYCRASH
             </h1>
           </div>
-          <p className="mt-1.5 inline-block rounded-lg border border-white/10 bg-[#111622]/70 px-2.5 py-1 text-xs font-medium text-amber-50/90 backdrop-blur-md sm:text-sm [@media(max-height:500px)]:hidden">
-            Play Arena Knockout or <span className="font-bold text-cyan-300">SKYBALL Rocket Soccer</span> across 5 shifting sky worlds.
+          <p className="cyber-cut-sm mt-1.5 inline-block border border-[#00F0FF]/35 bg-[#07070D]/82 px-3 py-1 text-xs font-semibold text-white/90 backdrop-blur-md sm:text-sm [@media(max-height:500px)]:hidden">
+            Cyber-Arena Knockout &amp;{' '}
+            <span className="font-black text-[#00F0FF]">SKYBALL Rocket Soccer</span> // RGB Hover-Crafts
           </p>
         </div>
 
@@ -182,7 +189,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           {/* Graphics Quality Toggle (Low / Med / High) */}
           <div
             title="Graphics Quality"
-            className="flex items-center rounded-xl border border-white/15 bg-[#111622]/74 p-1 backdrop-blur-md"
+            className="cyber-cut-sm flex items-center border border-[#00F0FF]/35 bg-[#07070D]/85 p-1 backdrop-blur-md"
           >
             {QUALITY_OPTIONS.map((opt) => {
               const active = quality === opt.id;
@@ -191,10 +198,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onQualityChange(opt.id)}
-                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold tracking-wider uppercase transition ${
+                  className={`px-2.5 py-1.5 text-[11px] font-black tracking-wider uppercase transition ${
                     active
-                      ? 'bg-amber-400/25 text-amber-200 shadow-sm'
-                      : 'text-white/55 hover:text-white/85'
+                      ? 'bg-[#FCEE0A] text-[#07070D] shadow-[0_0_12px_rgba(252,238,10,0.45)]'
+                      : 'text-white/55 hover:text-[#00F0FF]'
                   }`}
                 >
                   {opt.label}
@@ -208,10 +215,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             type="button"
             onClick={onToggleFps}
             title={showFps ? 'Hide FPS Counter' : 'Show FPS Counter'}
-            className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold backdrop-blur-md transition active:scale-95 ${
+            className={`cyber-cut-sm flex h-11 items-center gap-1.5 border px-3 text-xs font-black tracking-wider uppercase backdrop-blur-md transition active:scale-95 ${
               showFps
-                ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200'
-                : 'border-white/15 bg-[#111622]/72 text-white/75 hover:border-white/30'
+                ? 'border-[#39FF14]/75 bg-[#39FF14]/15 text-[#39FF14] shadow-[0_0_14px_rgba(57,255,20,0.28)]'
+                : 'border-[#00F0FF]/35 bg-[#07070D]/85 text-white/75 hover:border-[#00F0FF]'
             }`}
           >
             <Activity className="h-3.5 w-3.5" />
@@ -223,32 +230,35 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               type="button"
               onClick={handleFullscreen}
               title="Toggle fullscreen"
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#111622]/70 text-white/90 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95"
+              className="cyber-cut-sm flex h-11 w-11 items-center justify-center border border-[#00F0FF]/35 bg-[#07070D]/85 text-white/90 backdrop-blur-md transition hover:border-[#FCEE0A] active:scale-95"
             >
-              <Maximize className="h-5 w-5 text-cyan-300" />
+              <Maximize className="h-5 w-5 text-[#00F0FF]" />
             </button>
           )}
           <button
             onClick={onToggleMute}
             title={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#111622]/70 text-white/90 backdrop-blur-md transition hover:border-cyan-400/50 hover:bg-[#1c2436]/85 active:scale-95"
+            className="cyber-cut-sm pointer-events-auto flex h-11 w-11 items-center justify-center border border-[#00F0FF]/35 bg-[#07070D]/85 text-white/90 backdrop-blur-md transition hover:border-[#FCEE0A] active:scale-95"
           >
-            {muted ? <VolumeX className="h-5 w-5 text-rose-400" /> : <Volume2 className="h-5 w-5 text-cyan-300" />}
+            {muted ? <VolumeX className="h-5 w-5 text-[#FF0055]" /> : <Volume2 className="h-5 w-5 text-[#00F0FF]" />}
           </button>
         </div>
       </div>
 
       {/* Main Floating Control Deck */}
       <div className="my-auto flex shrink-0 flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-white/15 bg-[#111622]/80 p-4 shadow-[0_24px_64px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:p-6">
+        <div className="cyber-cut-lg pointer-events-auto relative w-full max-w-md border border-[#00F0FF]/40 bg-[#07070D]/88 p-4 shadow-[0_0_48px_rgba(0,240,255,0.16),0_24px_64px_rgba(0,0,0,0.75)] backdrop-blur-xl sm:p-6">
+          {/* Animated RGB top light strip */}
+          <div className="animate-rgb-bar absolute inset-x-0 top-0 h-[3px]" />
+
           {/* Game Mode Switcher (SKYCRASH vs SKYBALL) */}
           <div className="mb-4">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-[11px] font-bold tracking-wider text-white/65 uppercase">
-                Game Mode
+              <span className="text-[11px] font-black tracking-[0.2em] text-[#00F0FF] uppercase">
+                // Combat Protocol
               </span>
               {roomStatus.connected && !roomStatus.isHost && (
-                <span className="text-[10px] font-semibold text-amber-200/80">Selected by Host</span>
+                <span className="text-[10px] font-bold text-[#FCEE0A]">HOST LOCKED</span>
               )}
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -256,17 +266,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 type="button"
                 disabled={!canPickMode}
                 onClick={() => onSelectMode('skycrash')}
-                className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left transition ${
+                className={`cyber-cut-sm flex flex-col items-start border px-3 py-2 text-left transition ${
                   activeMode === 'skycrash'
-                    ? 'border-amber-300/75 bg-amber-400/18 shadow-[0_0_18px_rgba(255,196,46,0.22)]'
-                    : 'border-white/12 bg-white/5 hover:border-white/30'
+                    ? 'border-[#FCEE0A] bg-[#FCEE0A]/16 shadow-[0_0_20px_rgba(252,238,10,0.28)]'
+                    : 'border-white/12 bg-[#0D0E1A]/85 hover:border-[#FCEE0A]/50'
                 } ${!canPickMode ? 'cursor-default opacity-85' : ''}`}
               >
-                <div className="flex items-center gap-1.5 text-xs font-extrabold text-white">
-                  <Flame className="h-3.5 w-3.5 text-amber-300" />
+                <div className="flex items-center gap-1.5 text-xs font-black tracking-wider text-[#FCEE0A] uppercase">
+                  <Flame className="h-3.5 w-3.5" />
                   SKYCRASH
                 </div>
-                <div className="mt-0.5 text-[10px] font-medium text-white/60">
+                <div className="mt-0.5 text-[10px] font-semibold text-white/65">
                   Arena Knockout
                 </div>
               </button>
@@ -275,17 +285,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 type="button"
                 disabled={!canPickMode}
                 onClick={() => onSelectMode('skyball')}
-                className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left transition ${
+                className={`cyber-cut-sm flex flex-col items-start border px-3 py-2 text-left transition ${
                   activeMode === 'skyball'
-                    ? 'border-cyan-300/75 bg-cyan-400/18 shadow-[0_0_18px_rgba(0,229,255,0.25)]'
-                    : 'border-white/12 bg-white/5 hover:border-white/30'
+                    ? 'border-[#00F0FF] bg-[#00F0FF]/16 shadow-[0_0_20px_rgba(0,240,255,0.28)]'
+                    : 'border-white/12 bg-[#0D0E1A]/85 hover:border-[#00F0FF]/50'
                 } ${!canPickMode ? 'cursor-default opacity-85' : ''}`}
               >
-                <div className="flex items-center gap-1.5 text-xs font-extrabold text-white">
-                  <Trophy className="h-3.5 w-3.5 text-cyan-300" />
+                <div className="flex items-center gap-1.5 text-xs font-black tracking-wider text-[#00F0FF] uppercase">
+                  <Trophy className="h-3.5 w-3.5" />
                   SKYBALL
                 </div>
-                <div className="mt-0.5 text-[10px] font-medium text-white/60">
+                <div className="mt-0.5 text-[10px] font-semibold text-white/65">
                   1.5× Rocket Soccer
                 </div>
               </button>
@@ -293,15 +303,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
             {/* SKYCRASH Dynamic Scaling Preview (with Solo 2P/5P/8P/10P selector!) */}
             {activeMode === 'skycrash' && (
-              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/8 px-3 py-1.5">
+              <div className="cyber-cut-sm mt-2.5 flex items-center justify-between gap-2 border border-[#FCEE0A]/35 bg-[#FCEE0A]/8 px-3 py-1.5">
                 <div className="min-w-0">
-                  <div className="text-[10px] font-extrabold tracking-wider text-amber-200 uppercase">
+                  <div className="text-[10px] font-black tracking-wider text-[#FCEE0A] uppercase">
                     {previewScaling.tierLabel} · {previewScaling.arenaRings} Rings
                   </div>
-                  <div className="text-[10px] text-white/60">
+                  <div className="text-[10px] font-medium text-white/65">
                     {roomStatus.connected
-                      ? `Auto-scaled for ${roomStatus.players.length} pilot${roomStatus.players.length === 1 ? '' : 's'}`
-                      : `${previewScaling.tileCount} tiles · Auto-scales by pilots`}
+                      ? `${roomStatus.players.length} pilot${roomStatus.players.length === 1 ? '' : 's'} · up to ${previewScaling.maxActivePowerUps} powers`
+                      : `${previewScaling.tileCount} tiles · up to ${previewScaling.maxActivePowerUps} powers`}
                   </div>
                 </div>
                 {!roomStatus.connected && (
@@ -313,10 +323,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           key={n}
                           type="button"
                           onClick={() => onSelectSoloSkycrashCount(n)}
-                          className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold transition ${
+                          className={`border px-2 py-1 text-[10px] font-black transition ${
                             active
-                              ? 'border-amber-300/80 bg-amber-400/28 text-white'
-                              : 'border-white/12 bg-white/6 text-white/60 hover:text-white'
+                              ? 'border-[#FCEE0A] bg-[#FCEE0A] text-[#07070D]'
+                              : 'border-white/15 bg-[#0D0E1A] text-white/65 hover:border-[#00F0FF] hover:text-white'
                           }`}
                         >
                           {n}P
@@ -330,8 +340,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
             {/* SKYBALL Match Length Selector (5m / 7m) */}
             {activeMode === 'skyball' && (
-              <div className="mt-2.5 flex items-center justify-between rounded-xl border border-cyan-400/25 bg-cyan-500/8 px-3 py-1.5">
-                <span className="text-[11px] font-bold tracking-wider text-cyan-200/90 uppercase">
+              <div className="cyber-cut-sm mt-2.5 flex items-center justify-between border border-[#00F0FF]/35 bg-[#00F0FF]/8 px-3 py-1.5">
+                <span className="text-[11px] font-black tracking-wider text-[#00F0FF] uppercase">
                   Match Length
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -343,10 +353,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         type="button"
                         disabled={!canPickMode}
                         onClick={() => onSelectSkyballDuration(min)}
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition ${
+                        className={`border px-2.5 py-1 text-[11px] font-black transition ${
                           selected
-                            ? 'border-cyan-300/80 bg-cyan-400/28 text-white shadow-sm'
-                            : 'border-white/12 bg-white/6 text-white/60 hover:text-white'
+                            ? 'border-[#00F0FF] bg-[#00F0FF] text-[#07070D]'
+                            : 'border-white/15 bg-[#0D0E1A] text-white/65 hover:text-white'
                         } ${!canPickMode ? 'cursor-default opacity-85' : ''}`}
                       >
                         {min} min
@@ -361,8 +371,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           {/* Pilot Identity */}
           <div className="space-y-3.5">
             <div>
-              <label className="mb-1.5 block text-xs font-semibold tracking-wider text-white/70 uppercase">
-                Pilot Nickname
+              <label className="mb-1.5 block text-[11px] font-black tracking-[0.18em] text-white/70 uppercase">
+                Pilot Callsign
               </label>
               <input
                 type="text"
@@ -370,44 +380,55 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 value={nickname}
                 onChange={(e) => onNicknameChange(e.target.value)}
                 placeholder="Enter callsign..."
-                className="w-full rounded-xl border border-white/15 bg-white/8 px-3.5 py-2.5 text-sm font-medium text-white placeholder-white/40 outline-none transition focus:border-cyan-400/70 focus:bg-white/12"
+                className="cyber-cut-sm w-full border border-[#00F0FF]/35 bg-[#0D0E1A] px-3.5 py-2.5 text-sm font-bold text-white placeholder-white/35 outline-none transition focus:border-[#FCEE0A] focus:shadow-[0_0_16px_rgba(252,238,10,0.22)]"
               />
             </div>
 
             <div>
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold tracking-wider text-white/70 uppercase">
-                  Hover-Craft Finish
+                <span className="text-[11px] font-black tracking-[0.18em] text-white/70 uppercase">
+                  Neon Livery &amp; RGB
                 </span>
-                <span className="text-xs font-medium text-white/60">
+                <span
+                  className={`text-xs font-black tracking-wider uppercase ${
+                    isRgbChroma(color) ? 'text-[#00F0FF]' : 'text-[#FCEE0A]'
+                  }`}
+                >
                   {NEON_COLORS.find((c) => c.hex.toLowerCase() === color.toLowerCase())?.name ?? 'Custom'}
                 </span>
               </div>
               <div className="grid grid-cols-5 gap-2">
                 {NEON_COLORS.map((swatch) => {
                   const selected = swatch.hex.toLowerCase() === color.toLowerCase();
+                  const chroma = isRgbChroma(swatch.hex);
                   return (
                     <button
                       key={swatch.hex}
                       type="button"
                       onClick={() => onColorChange(swatch.hex)}
                       title={swatch.name}
-                      className={`group relative flex h-8 items-center justify-center rounded-xl border transition ${
+                      className={`cyber-cut-sm group relative flex h-9 items-center justify-center border transition ${
                         selected
-                          ? 'scale-105 border-white shadow-[0_0_16px_rgba(255,255,255,0.45)]'
-                          : 'border-white/15 hover:scale-105 hover:border-white/40'
+                          ? 'scale-105 border-[#FCEE0A] shadow-[0_0_18px_rgba(252,238,10,0.55)]'
+                          : 'border-white/15 hover:scale-105 hover:border-[#00F0FF]'
                       }`}
                       style={{
-                        backgroundColor: `${swatch.hex}28`,
+                        backgroundColor: chroma ? 'rgba(157,0,255,0.22)' : `${swatch.hex}20`,
                       }}
                     >
-                      <span
-                        className="h-4 w-4 rounded-full shadow-sm"
-                        style={{
-                          backgroundColor: swatch.hex,
-                          boxShadow: `0 0 12px ${swatch.hex}`,
-                        }}
-                      />
+                      {chroma ? (
+                        <span className="animate-rgb-chroma flex h-5 w-5 items-center justify-center rounded-full shadow-[0_0_14px_rgba(0,240,255,0.75)]">
+                          <span className="text-[7px] font-black text-[#07070D]">RGB</span>
+                        </span>
+                      ) : (
+                        <span
+                          className="h-4 w-4 rounded-full"
+                          style={{
+                            backgroundColor: swatch.hex,
+                            boxShadow: `0 0 12px ${swatch.hex}`,
+                          }}
+                        />
+                      )}
                     </button>
                   );
                 })}
@@ -415,22 +436,22 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
           </div>
 
-          <div className="my-4 h-px bg-white/10" />
+          <div className="my-4 h-px bg-gradient-to-r from-[#FF0055]/45 via-[#00F0FF]/45 to-[#FCEE0A]/45" />
 
           {/* Reconnecting / Host Migrated / Error Banners */}
           {roomStatus.reconnecting && (
-            <div className="mb-3 flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-100">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
-              Reconnecting to room relays…
+            <div className="cyber-cut-sm mb-3 flex items-center gap-2 border border-[#FCEE0A]/65 bg-[#FCEE0A]/15 px-3.5 py-2 text-xs font-bold text-[#FCEE0A]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FCEE0A]" />
+              RECONNECTING TO ROOM RELAYS…
             </div>
           )}
           {roomStatus.hostMigratedNotice && (
-            <div className="mb-3 rounded-xl border border-cyan-400/40 bg-cyan-500/18 px-3.5 py-2 text-xs font-semibold text-cyan-100">
+            <div className="cyber-cut-sm mb-3 border border-[#00F0FF]/55 bg-[#00F0FF]/15 px-3.5 py-2 text-xs font-bold text-[#00F0FF]">
               {roomStatus.hostMigratedNotice}
             </div>
           )}
           {roomStatus.error && (
-            <div className="mb-3 rounded-xl border border-rose-400/40 bg-rose-500/20 px-3.5 py-2.5 text-xs leading-relaxed font-medium text-rose-100">
+            <div className="cyber-cut-sm mb-3 border border-[#FF0055]/65 bg-[#FF0055]/18 px-3.5 py-2.5 text-xs leading-relaxed font-semibold text-[#ffd1df]">
               {roomStatus.error}
             </div>
           )}
@@ -441,9 +462,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <button
                 type="button"
                 onClick={onCreateRoom}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-400 px-4 py-3 text-sm font-bold text-slate-950 shadow-[0_0_24px_rgba(0,245,255,0.35)] transition hover:brightness-110 active:scale-[0.98]"
+                className="cyber-cut-sm flex w-full items-center justify-center gap-2 bg-[#FCEE0A] px-4 py-3 text-sm font-black tracking-wider text-[#07070D] uppercase shadow-[0_0_26px_rgba(252,238,10,0.45)] transition hover:brightness-110 active:scale-[0.98]"
               >
-                <Plus className="h-4 w-4 stroke-[2.6]" />
+                <Plus className="h-4 w-4 stroke-[2.8]" />
                 Create Multiplayer Room
               </button>
 
@@ -455,9 +476,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 className="space-y-2"
               >
                 {invitedFromUrl && joinCodeInput.length === 4 && (
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-cyan-300">
-                    <Zap className="h-3.5 w-3.5" />
-                    Invite link detected — tap Join to enter room {joinCodeInput}
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#00F0FF]">
+                    <Zap className="h-3.5 w-3.5 text-[#FCEE0A]" />
+                    INVITE DETECTED — TAP JOIN FOR ROOM {joinCodeInput}
                   </div>
                 )}
                 <div className="flex gap-2">
@@ -467,12 +488,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     value={joinCodeInput}
                     onChange={(e) => onJoinCodeInputChange(normalizeRoomCode(e.target.value))}
                     placeholder="ROOM CODE (e.g. K9XP)"
-                    className="font-display w-full rounded-xl border border-white/15 bg-white/8 px-3.5 py-2.5 text-center text-sm font-bold tracking-[0.22em] text-white uppercase placeholder:font-sans placeholder:text-xs placeholder:tracking-normal placeholder:text-white/40 outline-none transition focus:border-amber-400/70 focus:bg-white/12"
+                    className="cyber-cut-sm font-display w-full border border-[#00F0FF]/35 bg-[#0D0E1A] px-3.5 py-2.5 text-center text-sm font-black tracking-[0.22em] text-[#00F0FF] uppercase placeholder:font-sans placeholder:text-xs placeholder:tracking-normal placeholder:text-white/35 outline-none transition focus:border-[#FCEE0A]"
                   />
                   <button
                     type="submit"
                     disabled={joinCodeInput.length !== 4}
-                    className="shrink-0 rounded-xl border border-amber-300/40 bg-amber-400/20 px-5 py-2.5 text-sm font-bold text-amber-200 transition hover:bg-amber-400/30 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="cyber-cut-sm shrink-0 border border-[#00F0FF]/70 bg-[#00F0FF]/18 px-5 py-2.5 text-sm font-black tracking-wider text-[#00F0FF] uppercase transition hover:bg-[#00F0FF]/30 disabled:cursor-not-allowed disabled:opacity-35"
                   >
                     Join
                   </button>
@@ -481,8 +502,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
               <div className="relative flex items-center py-0.5">
                 <div className="flex-grow border-t border-white/10" />
-                <span className="mx-3 text-[11px] font-semibold tracking-widest text-white/45 uppercase">
-                  or play solo vs bots
+                <span className="mx-3 text-[10px] font-black tracking-[0.24em] text-white/45 uppercase">
+                  // SOLO VS NEURAL AI
                 </span>
                 <div className="flex-grow border-t border-white/10" />
               </div>
@@ -490,13 +511,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <button
                 type="button"
                 onClick={() => onStartSoloMode(activeMode)}
-                className={`flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold text-white transition active:scale-[0.98] ${
+                className={`cyber-cut-sm flex w-full items-center justify-center gap-2 border px-4 py-3 text-sm font-black tracking-wider uppercase transition active:scale-[0.98] ${
                   activeMode === 'skyball'
-                    ? 'border-cyan-400/45 bg-gradient-to-r from-cyan-500/28 to-orange-500/28 hover:border-cyan-300/70'
-                    : 'border-fuchsia-400/35 bg-gradient-to-r from-fuchsia-500/25 to-orange-500/25 hover:border-fuchsia-300/60'
+                    ? 'border-[#00F0FF]/70 bg-gradient-to-r from-[#00F0FF]/25 via-[#9D00FF]/25 to-[#FF6B00]/25 text-white shadow-[0_0_20px_rgba(0,240,255,0.22)] hover:border-[#00F0FF]'
+                    : 'border-[#FF0055]/75 bg-gradient-to-r from-[#FF0055]/25 via-[#9D00FF]/25 to-[#FCEE0A]/20 text-white shadow-[0_0_20px_rgba(255,0,85,0.24)] hover:border-[#FCEE0A]'
                 }`}
               >
-                <Bot className="h-4 w-4 text-cyan-300" />
+                <Bot className="h-4 w-4 text-[#00F0FF]" />
                 {activeMode === 'skyball'
                   ? 'Solo SKYBALL — 3v3 Rocket Soccer'
                   : `Solo SKYCRASH — ${soloSkycrashCount} Pilots · ${previewScaling.tierLabel}`}
@@ -507,17 +528,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           {/* State 2: Connecting / Searching for Room */}
           {isSearching && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4">
+              <div className="cyber-cut-sm border border-[#FCEE0A]/45 bg-[#0D0E1A] p-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <Loader2 className="h-5 w-5 animate-spin text-amber-300" />
+                    <Loader2 className="h-5 w-5 animate-spin text-[#FCEE0A]" />
                     <div>
-                      <div className="text-xs font-bold tracking-wider text-amber-200 uppercase">
+                      <div className="text-xs font-black tracking-wider text-[#FCEE0A] uppercase">
                         {roomStatus.status === 'connecting'
                           ? 'Connecting to relays…'
                           : roomStatus.searchTimedOut
-                            ? `Still searching for ${roomStatus.roomCode}`
-                            : `Searching for room ${roomStatus.roomCode}…`}
+                            ? `Still scanning for ${roomStatus.roomCode}`
+                            : `Scanning for room ${roomStatus.roomCode}…`}
                       </div>
                       <div className="mt-0.5 text-[11px] text-white/65">
                         {roomStatus.isCreator
@@ -526,30 +547,30 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       </div>
                     </div>
                   </div>
-                  <span className="font-display rounded-lg bg-white/10 px-2.5 py-1 text-sm font-black tracking-[0.18em] text-white">
+                  <span className="font-display border border-[#00F0FF]/45 bg-[#00F0FF]/12 px-2.5 py-1 text-sm font-black tracking-[0.18em] text-[#00F0FF]">
                     {roomStatus.roomCode}
                   </span>
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/10 pt-2.5 text-[11px]">
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 font-bold ${
                       relaysOk
-                        ? 'bg-emerald-500/20 text-emerald-200'
-                        : 'bg-amber-500/20 text-amber-200'
+                        ? 'bg-[#39FF14]/15 text-[#39FF14]'
+                        : 'bg-[#FCEE0A]/15 text-[#FCEE0A]'
                     }`}
                   >
                     {relaysOk ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
                     Relays: {roomStatus.relaysConnected}/{roomStatus.relaysTotal}
                   </span>
                   {roomStatus.peerFailures > 0 && (
-                    <span className="rounded-full bg-rose-500/20 px-2 py-0.5 font-semibold text-rose-200">
+                    <span className="bg-[#FF0055]/20 px-2 py-0.5 font-bold text-[#FF0055]">
                       NAT retries: {roomStatus.peerFailures}
                     </span>
                   )}
                   {roomStatus.clockSkewCorrectedMs !== 0 && (
-                    <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 font-semibold text-cyan-200">
-                      Clock auto-synced
+                    <span className="bg-[#00F0FF]/18 px-2 py-0.5 font-bold text-[#00F0FF]">
+                      Clock synced
                     </span>
                   )}
                 </div>
@@ -559,7 +580,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <button
                   type="button"
                   onClick={onRetryJoin}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-cyan-300/40 bg-cyan-400/20 px-4 py-2.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-400/30 active:scale-[0.98]"
+                  className="cyber-cut-sm flex flex-1 items-center justify-center gap-2 border border-[#00F0FF]/60 bg-[#00F0FF]/18 px-4 py-2.5 text-xs font-black tracking-wider text-[#00F0FF] uppercase transition hover:bg-[#00F0FF]/30 active:scale-[0.98]"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   Retry Now
@@ -567,7 +588,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <button
                   type="button"
                   onClick={onLeaveRoom}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-4 py-2.5 text-xs font-bold text-white/80 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-100 active:scale-[0.98]"
+                  className="cyber-cut-sm flex items-center justify-center gap-1.5 border border-[#FF0055]/45 bg-[#FF0055]/14 px-4 py-2.5 text-xs font-black tracking-wider text-[#FF0055] uppercase transition hover:bg-[#FF0055]/25 active:scale-[0.98]"
                 >
                   Cancel
                 </button>
@@ -578,25 +599,25 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           {/* State 3: Connected Room Lobby */}
           {roomStatus.connected && (
             <div className="space-y-3.5">
-              <div className="flex items-center justify-between rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-4 py-2.5">
+              <div className="cyber-cut-sm flex items-center justify-between border border-[#00F0FF]/45 bg-[#0D0E1A] px-4 py-2.5">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold tracking-wider text-cyan-200/80 uppercase">
+                    <span className="text-[10px] font-black tracking-[0.2em] text-[#00F0FF] uppercase">
                       Room Code
                     </span>
                     <span
                       title="Connected signaling relays"
-                      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold ${
                         relaysOk
-                          ? 'bg-emerald-500/20 text-emerald-200'
-                          : 'bg-amber-500/20 text-amber-200'
+                          ? 'bg-[#39FF14]/15 text-[#39FF14]'
+                          : 'bg-[#FCEE0A]/15 text-[#FCEE0A]'
                       }`}
                     >
                       {relaysOk ? <Wifi className="h-2.5 w-2.5" /> : <WifiOff className="h-2.5 w-2.5" />}
                       {roomStatus.relaysConnected}/{roomStatus.relaysTotal}
                     </span>
                   </div>
-                  <div className="font-display text-2xl font-black tracking-[0.2em] text-white">
+                  <div className="font-display text-2xl font-black tracking-[0.2em] text-[#FCEE0A]">
                     {roomStatus.roomCode}
                   </div>
                 </div>
@@ -604,16 +625,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   <button
                     type="button"
                     onClick={handleCopyInvite}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-300/40 bg-cyan-400/20 px-3 py-2 text-xs font-bold text-cyan-100 transition hover:bg-cyan-400/30 active:scale-95"
+                    className="cyber-cut-sm inline-flex items-center gap-1.5 border border-[#00F0FF]/60 bg-[#00F0FF]/18 px-3 py-2 text-xs font-black tracking-wider text-[#00F0FF] uppercase transition hover:bg-[#00F0FF]/30 active:scale-95"
                   >
-                    {copied ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copied ? 'Copied!' : 'Copy Invite'}
+                    {copied ? <Check className="h-3.5 w-3.5 text-[#39FF14]" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copied ? 'Copied!' : 'Invite'}
                   </button>
                   <button
                     type="button"
                     onClick={onLeaveRoom}
                     title="Leave room"
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/8 text-white/75 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-200"
+                    className="cyber-cut-sm flex h-8 w-8 items-center justify-center border border-[#FF0055]/45 bg-[#FF0055]/14 text-[#FF0055] transition hover:bg-[#FF0055]/28"
                   >
                     <LogOut className="h-4 w-4" />
                   </button>
@@ -622,18 +643,18 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
               {/* Team Balance Header + Swap Team button (when SKYBALL selected) */}
               {activeMode === 'skyball' && (
-                <div className="flex items-center justify-between rounded-xl border border-white/12 bg-white/5 px-3 py-2 text-xs">
-                  <div className="flex items-center gap-2 font-bold">
-                    <span className="text-cyan-300">Cyan ({cyanPlayers.length})</span>
-                    <span className="text-white/30">vs</span>
-                    <span className="text-orange-300">Orange ({orangePlayers.length})</span>
+                <div className="cyber-cut-sm flex items-center justify-between border border-white/12 bg-[#0D0E1A] px-3 py-2 text-xs">
+                  <div className="flex items-center gap-2 font-black">
+                    <span className="text-[#00F0FF]">CYAN ({cyanPlayers.length})</span>
+                    <span className="text-[#FCEE0A]">//</span>
+                    <span className="text-[#FF6B00]">ORANGE ({orangePlayers.length})</span>
                   </div>
                   <button
                     type="button"
                     onClick={onSwapTeam}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white transition hover:border-cyan-300/50 hover:bg-white/16 active:scale-95"
+                    className="cyber-cut-sm inline-flex items-center gap-1.5 border border-[#00F0FF]/45 bg-[#00F0FF]/15 px-2.5 py-1 text-[11px] font-black text-[#00F0FF] uppercase transition hover:bg-[#00F0FF]/28 active:scale-95"
                   >
-                    <ArrowLeftRight className="h-3 w-3 text-cyan-300" />
+                    <ArrowLeftRight className="h-3 w-3" />
                     Swap Team
                   </button>
                 </div>
@@ -641,12 +662,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
               {/* Connected Players Roster */}
               <div>
-                <div className="mb-2 flex items-center justify-between text-xs font-semibold text-white/70">
-                  <span className="inline-flex items-center gap-1.5 uppercase tracking-wider">
-                    <Users className="h-3.5 w-3.5 text-cyan-300" />
+                <div className="mb-2 flex items-center justify-between text-xs font-black text-white/75">
+                  <span className="inline-flex items-center gap-1.5 tracking-wider uppercase">
+                    <Users className="h-3.5 w-3.5 text-[#00F0FF]" />
                     Connected Pilots
                   </span>
-                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-white/85">
+                  <span className="border border-[#FCEE0A]/40 bg-[#FCEE0A]/12 px-2 py-0.5 font-mono text-[11px] text-[#FCEE0A]">
                     {roomStatus.players.length} / {MAX_PLAYERS}
                   </span>
                 </div>
@@ -654,22 +675,27 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
                   {roomStatus.players.map((p) => {
                     const isSelf = p.id === roomStatus.selfId;
+                    const chroma = isRgbChroma(p.color);
                     return (
                       <div
                         key={p.id}
-                        className="flex items-center justify-between rounded-xl border border-white/10 bg-white/6 px-3 py-2 text-sm"
+                        className="cyber-cut-sm flex items-center justify-between border border-white/12 bg-[#0D0E1A]/90 px-3 py-2 text-sm"
                       >
                         <div className="flex items-center gap-2.5 truncate">
                           <span
-                            className="h-3 w-3 shrink-0 rounded-full"
-                            style={{
-                              backgroundColor: p.color,
-                              boxShadow: `0 0 10px ${p.color}`,
-                            }}
+                            className={`h-3 w-3 shrink-0 rounded-full ${chroma ? 'animate-rgb-chroma' : ''}`}
+                            style={
+                              chroma
+                                ? undefined
+                                : {
+                                    background: getNeonSwatchBackground(p.color),
+                                    boxShadow: `0 0 10px ${p.color}`,
+                                  }
+                            }
                           />
-                          <span className="truncate font-semibold text-white">{p.nickname}</span>
+                          <span className="truncate font-bold text-white">{p.nickname}</span>
                           {isSelf && (
-                            <span className="rounded bg-white/12 px-1.5 py-0.5 text-[10px] font-semibold text-white/70">
+                            <span className="border border-[#00F0FF]/45 bg-[#00F0FF]/15 px-1.5 py-0.5 text-[9px] font-black text-[#00F0FF]">
                               YOU
                             </span>
                           )}
@@ -677,17 +703,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         <div className="flex shrink-0 items-center gap-1.5">
                           {activeMode === 'skyball' && (
                             <span
-                              className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                              className={`border px-2 py-0.5 text-[10px] font-black uppercase ${
                                 p.team === 'orange'
-                                  ? 'border-orange-400/45 bg-orange-500/20 text-orange-200'
-                                  : 'border-cyan-400/45 bg-cyan-500/20 text-cyan-200'
+                                  ? 'border-[#FF6B00]/55 bg-[#FF6B00]/20 text-[#FF6B00]'
+                                  : 'border-[#00F0FF]/55 bg-[#00F0FF]/18 text-[#00F0FF]'
                               }`}
                             >
                               {p.team}
                             </span>
                           )}
                           {p.isHost && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold tracking-wider text-amber-200 uppercase">
+                            <span className="inline-flex items-center gap-1 border border-[#FCEE0A]/60 bg-[#FCEE0A]/16 px-2 py-0.5 text-[10px] font-black tracking-wider text-[#FCEE0A] uppercase">
                               <Crown className="h-3 w-3" />
                               Host
                             </span>
@@ -705,21 +731,21 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   <button
                     type="button"
                     onClick={onStartMultiplayerMatch}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 px-4 py-3 text-sm font-extrabold text-slate-950 shadow-[0_0_24px_rgba(0,255,166,0.35)] transition hover:brightness-110 active:scale-[0.98]"
+                    className="cyber-cut-sm flex w-full items-center justify-center gap-2 bg-[#FCEE0A] px-4 py-3 text-sm font-black tracking-wider text-[#07070D] uppercase shadow-[0_0_28px_rgba(252,238,10,0.48)] transition hover:brightness-110 active:scale-[0.98]"
                   >
-                    <Play className="h-4 w-4 fill-slate-950" />
-                    Start {activeMode === 'skyball' ? 'SKYBALL Match' : 'SKYCRASH Match'}
+                    <Play className="h-4 w-4 fill-[#07070D]" />
+                    Launch {activeMode === 'skyball' ? 'SKYBALL Match' : 'SKYCRASH Match'}
                   </button>
                   {roomStatus.players.length < 2 && (
                     <p className="text-center text-[11px] text-white/55">
-                      Share the invite link or room code — auto host migration keeps rooms alive!
+                      Share invite link or room code — auto host migration keeps rooms alive!
                     </p>
                   )}
                 </div>
               ) : (
-                <div className="rounded-xl border border-white/12 bg-white/5 px-4 py-3 text-center text-xs font-medium text-white/75">
-                  Waiting for the <span className="font-bold text-amber-300">Host</span> to start{' '}
-                  <span className="font-bold text-white">
+                <div className="cyber-cut-sm border border-[#00F0FF]/30 bg-[#0D0E1A] px-4 py-3 text-center text-xs font-bold tracking-wider text-white/75 uppercase">
+                  Waiting for <span className="text-[#FCEE0A]">Host</span> to launch{' '}
+                  <span className="text-[#00F0FF]">
                     {activeMode === 'skyball' ? 'SKYBALL' : 'SKYCRASH'}
                   </span>
                   …
@@ -729,63 +755,71 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           )}
         </div>
 
-        {/* Right-side compact How-to-Play floating card (desktop) */}
-        <div className="pointer-events-auto hidden max-w-xs rounded-2xl border border-white/12 bg-[#111622]/64 p-4 text-xs text-white/80 backdrop-blur-md lg:block">
-          <div className="font-display mb-2.5 text-xs font-bold tracking-wider text-amber-300 uppercase">
-            {activeMode === 'skyball' ? 'SKYBALL Rocket Soccer' : 'SKYCRASH Arena Rules'}
+        {/* Right-side compact How-to-Play floating tactical readout (desktop) */}
+        <div className="cyber-cut pointer-events-auto relative hidden max-w-xs border border-[#FF0055]/40 bg-[#07070D]/82 p-4 text-xs text-white/80 backdrop-blur-md lg:block">
+          <div className="font-display mb-2.5 text-xs font-black tracking-[0.16em] text-[#FCEE0A] uppercase">
+            // {activeMode === 'skyball' ? 'SKYBALL OPS' : 'SKYCRASH OPS'}
           </div>
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
               <span className="text-white/65">Steer &amp; Thrust</span>
-              <span className="rounded bg-white/12 px-2 py-0.5 font-mono text-[11px] text-white">WASD / Arrows</span>
+              <span className="border border-white/15 bg-[#0D0E1A] px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                WASD / ARROWS
+              </span>
             </div>
             <div className="flex items-center justify-between gap-3">
               <span className="text-white/65">
                 {activeMode === 'skyball' ? 'Boost (2× Quick Flip)' : 'Boost & Edge Save'}
               </span>
-              <span className="rounded bg-white/12 px-2 py-0.5 font-mono text-[11px] text-cyan-200">SPACE</span>
+              <span className="border border-[#00F0FF]/40 bg-[#00F0FF]/12 px-2 py-0.5 font-mono text-[11px] font-bold text-[#00F0FF]">
+                SPACE
+              </span>
             </div>
             {activeMode === 'skyball' && (
               <div className="flex items-center justify-between gap-3">
                 <span className="text-white/65">Ball-Cam / Quick Flip</span>
-                <span className="rounded bg-white/12 px-2 py-0.5 font-mono text-[11px] text-amber-200">C / Q</span>
+                <span className="border border-[#FCEE0A]/40 bg-[#FCEE0A]/12 px-2 py-0.5 font-mono text-[11px] font-bold text-[#FCEE0A]">
+                  C / Q
+                </span>
               </div>
             )}
             <div className="flex items-center justify-between gap-3">
               <span className="text-white/65">Trigger Power-Up</span>
-              <span className="rounded bg-white/12 px-2 py-0.5 font-mono text-[11px] text-amber-200">SHIFT / E</span>
+              <span className="border border-[#FF0055]/45 bg-[#FF0055]/14 px-2 py-0.5 font-mono text-[11px] font-bold text-[#FF0055]">
+                SHIFT / E
+              </span>
             </div>
           </div>
-          <div className="mt-3.5 space-y-2 border-t border-white/10 pt-3 text-[11px] leading-relaxed text-white/65">
+          <div className="mt-3.5 space-y-2 border-t border-white/10 pt-3 text-[11px] leading-relaxed text-white/70">
             {activeMode === 'skyball' ? (
               <>
                 <p>
-                  <span className="font-semibold text-white">50% Bigger Stadium:</span> Smooth curved
-                  walls, 14 respawning boost pads &amp; smart Goalie / Mid / Striker bots!
+                  <span className="font-bold text-[#FCEE0A]">1.5× Neon Stadium:</span> Curved banked walls,
+                  14 boost pads &amp; smart Goalie / Mid / Striker bots!
                 </p>
                 <p>
-                  <span className="font-semibold text-amber-300">Quick Flip Power-Strike:</span> Double-tap{' '}
-                  <span className="font-semibold text-cyan-300">SPACE</span> or press{' '}
-                  <span className="font-semibold text-amber-200">Q</span> for booming aerial shots &amp; saves.
+                  <span className="font-bold text-[#00F0FF]">Quick Flip Power-Strike:</span> Double-tap{' '}
+                  <span className="font-bold text-[#FCEE0A]">SPACE</span> or press{' '}
+                  <span className="font-bold text-[#FCEE0A]">Q</span> for booming aerial shots.
                 </p>
                 <p>
-                  5m / 7m regulation, 2s slow-mo goal replays &amp;{' '}
-                  <span className="font-semibold text-amber-300">Sudden-Death Overtime</span>.
+                  5m / 7m regulation, slow-mo goal replays &amp;{' '}
+                  <span className="font-bold text-[#FF0055]">Sudden-Death Overtime</span>.
                 </p>
               </>
             ) : (
               <>
                 <p>
-                  <span className="font-semibold text-white">Massive 331-Tile Arena:</span> 4-stage
-                  cracking floors, Hull Stability scaling &amp; strict last-craft-standing stakes.
+                  <span className="font-bold text-[#FCEE0A]">Dynamic Hex Arena:</span> Auto-scales from
+                  6-ring Duels to 11-ring 10P Battles with strict no-respawn stakes.
                 </p>
                 <p>
-                  <span className="font-semibold text-cyan-300">Clutch Edge Save:</span> Knocked off the rim?
-                  Tap <span className="font-semibold text-cyan-300">SPACE</span> to fire emergency thrusters back!
+                  <span className="font-bold text-[#00F0FF]">Clutch Edge Save:</span> Knocked off the rim?
+                  Tap <span className="font-bold text-[#00F0FF]">SPACE</span> to fire emergency thrusters back!
                 </p>
                 <p>
-                  Mid-round <span className="font-semibold text-amber-300">Jump Pads, Speed Rings &amp; Pillars</span>{' '}
-                  plus <span className="font-semibold text-emerald-300">Repair Orbs</span> &amp; 5 combat relics!
+                  Mid-round <span className="font-bold text-[#FF0055]">Jump Pads, Speed Rings &amp; Pillars</span>{' '}
+                  plus <span className="font-bold text-[#39FF14]">Repair Orbs</span> &amp; 5 combat relics!
                 </p>
               </>
             )}
@@ -795,18 +829,18 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
       {/* Footer note */}
       {touch ? (
-        <div className="shrink-0 pb-1 text-center text-[11px] leading-relaxed text-white/60">
-          <span className="font-semibold text-cyan-200">Left thumb:</span> steer &amp; thrust ·{' '}
-          <span className="font-semibold text-cyan-200">BOOST:</span> hold ·{' '}
-          <span className="font-semibold text-amber-200">POWER:</span> tap.
+        <div className="shrink-0 pb-1 text-center text-[11px] leading-relaxed text-white/65">
+          <span className="font-bold text-[#00F0FF]">Left thumb:</span> steer &amp; thrust ·{' '}
+          <span className="font-bold text-[#FCEE0A]">BOOST:</span> hold ·{' '}
+          <span className="font-bold text-[#FF0055]">POWER:</span> tap.
         </div>
       ) : (
-        <div className="flex shrink-0 items-center justify-between text-[11px] font-medium text-white/85">
-          <span className="rounded-md bg-[#111622]/60 px-2.5 py-1 backdrop-blur-sm">
-            Hardened WebRTC P2P · 14 relays · Auto host migration &amp; reconnect
+        <div className="flex shrink-0 items-center justify-between text-[11px] font-bold tracking-wider text-white/75 uppercase">
+          <span className="cyber-cut-sm border border-[#00F0FF]/25 bg-[#07070D]/80 px-3 py-1 backdrop-blur-sm">
+            WebRTC P2P // 14 Relays // Auto Host Migration
           </span>
-          <span className="hidden rounded-md bg-[#111622]/60 px-2.5 py-1 backdrop-blur-sm sm:inline">
-            Press M anytime to mute audio
+          <span className="cyber-cut-sm hidden border border-[#FCEE0A]/25 bg-[#07070D]/80 px-3 py-1 backdrop-blur-sm sm:inline">
+            Press <span className="font-mono text-[#FCEE0A]">M</span> to mute audio
           </span>
         </div>
       )}

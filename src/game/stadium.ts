@@ -61,43 +61,48 @@ function createPitchTexture(mapDef: MapDefinition): THREE.CanvasTexture {
 
   const palettes: Record<
     MapId,
-    { baseA: string; baseB: string; grid: string; line: string }
+    { baseA: string; baseB: string; grid: string; line: string; accent: string }
   > = {
     sunset_skycore: {
-      baseA: '#2a223a',
-      baseB: '#352a48',
-      grid: 'rgba(255, 198, 130, 0.10)',
-      line: 'rgba(255, 226, 175, 0.72)',
+      baseA: '#0b0816',
+      baseB: '#120d22',
+      grid: 'rgba(255, 0, 85, 0.22)',
+      line: 'rgba(252, 238, 10, 0.92)',
+      accent: 'rgba(255, 0, 85, 0.35)',
     },
     cyber_neon: {
-      baseA: '#0b1024',
-      baseB: '#121836',
-      grid: 'rgba(0, 232, 255, 0.14)',
-      line: 'rgba(92, 240, 255, 0.80)',
+      baseA: '#07070d',
+      baseB: '#0d0e1a',
+      grid: 'rgba(0, 240, 255, 0.22)',
+      line: 'rgba(252, 238, 10, 0.95)',
+      accent: 'rgba(157, 0, 255, 0.35)',
     },
     glacier_peaks: {
-      baseA: '#274662',
-      baseB: '#315678',
-      grid: 'rgba(186, 238, 255, 0.14)',
-      line: 'rgba(225, 248, 255, 0.85)',
+      baseA: '#07111e',
+      baseB: '#0d1b2e',
+      grid: 'rgba(0, 255, 204, 0.22)',
+      line: 'rgba(0, 240, 255, 0.95)',
+      accent: 'rgba(157, 0, 255, 0.32)',
     },
     volcanic_forge: {
-      baseA: '#1d1618',
-      baseB: '#281e20',
-      grid: 'rgba(255, 118, 42, 0.13)',
-      line: 'rgba(255, 184, 108, 0.78)',
+      baseA: '#0c0608',
+      baseB: '#150a0d',
+      grid: 'rgba(255, 85, 0, 0.22)',
+      line: 'rgba(252, 238, 10, 0.92)',
+      accent: 'rgba(255, 0, 85, 0.32)',
     },
     sky_colosseum: {
-      baseA: '#36312c',
-      baseB: '#423c35',
-      grid: 'rgba(232, 198, 134, 0.12)',
-      line: 'rgba(248, 224, 168, 0.80)',
+      baseA: '#0a0b16',
+      baseB: '#121324',
+      grid: 'rgba(252, 238, 10, 0.18)',
+      line: 'rgba(252, 238, 10, 0.94)',
+      accent: 'rgba(0, 240, 255, 0.3)',
     },
   };
 
   const pal = palettes[mapDef.id];
 
-  // Crisp mowed stadium turf bands
+  // Dark-asphalt cyber-turf alternating lanes
   const stripes = 14;
   const stripeH = h / stripes;
   for (let i = 0; i < stripes; i++) {
@@ -105,22 +110,22 @@ function createPitchTexture(mapDef: MapDefinition): THREE.CanvasTexture {
     ctx.fillRect(0, i * stripeH, w, stripeH + 1);
   }
 
-  // Team endzone ambient washes (Top = -Z Cyan goal, Bottom = +Z Orange goal)
-  const cyanGrad = ctx.createLinearGradient(0, 0, 0, h * 0.26);
-  cyanGrad.addColorStop(0, 'rgba(0, 229, 255, 0.26)');
-  cyanGrad.addColorStop(1, 'rgba(0, 229, 255, 0)');
+  // High-contrast team endzone neon washes (Top = -Z Cyan goal, Bottom = +Z Orange goal)
+  const cyanGrad = ctx.createLinearGradient(0, 0, 0, h * 0.28);
+  cyanGrad.addColorStop(0, 'rgba(0, 240, 255, 0.34)');
+  cyanGrad.addColorStop(1, 'rgba(0, 240, 255, 0)');
   ctx.fillStyle = cyanGrad;
-  ctx.fillRect(0, 0, w, h * 0.26);
+  ctx.fillRect(0, 0, w, h * 0.28);
 
-  const orangeGrad = ctx.createLinearGradient(0, h, 0, h * 0.74);
-  orangeGrad.addColorStop(0, 'rgba(255, 122, 26, 0.26)');
-  orangeGrad.addColorStop(1, 'rgba(255, 122, 26, 0)');
+  const orangeGrad = ctx.createLinearGradient(0, h, 0, h * 0.72);
+  orangeGrad.addColorStop(0, 'rgba(255, 107, 0, 0.34)');
+  orangeGrad.addColorStop(1, 'rgba(255, 107, 0, 0)');
   ctx.fillStyle = orangeGrad;
-  ctx.fillRect(0, h * 0.74, w, h * 0.26);
+  ctx.fillRect(0, h * 0.72, w, h * 0.28);
 
-  // Subtle tech grid overlay
+  // Crisp glowing circuit grid overlay
   ctx.strokeStyle = pal.grid;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2.2;
   const cell = 64;
   for (let x = 0; x <= w; x += cell) {
     ctx.beginPath();
@@ -135,9 +140,21 @@ function createPitchTexture(mapDef: MapDefinition): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  // Crisp glowing pitch markings
+  // Diagonal cyber-sector accent traces across midfield
+  ctx.strokeStyle = pal.accent;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(64, h * 0.25);
+  ctx.lineTo(w - 64, h * 0.75);
+  ctx.moveTo(w - 64, h * 0.25);
+  ctx.lineTo(64, h * 0.75);
+  ctx.stroke();
+
+  // Searing neon pitch markings (Cyberpunk Yellow / Cyan)
+  ctx.shadowColor = pal.line;
+  ctx.shadowBlur = 14;
   ctx.strokeStyle = pal.line;
-  ctx.lineWidth = 7;
+  ctx.lineWidth = 8;
 
   // Rounded touchline matching curved corners
   const pad = 28;
@@ -152,27 +169,37 @@ function createPitchTexture(mapDef: MapDefinition): THREE.CanvasTexture {
   ctx.lineTo(w - pad, h / 2);
   ctx.stroke();
 
-  // Center circle & kickoff spot
+  // Center circle & glowing kickoff node
   ctx.beginPath();
   ctx.arc(w / 2, h / 2, 165, 0, Math.PI * 2);
   ctx.stroke();
 
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, 198, 0, Math.PI * 2);
+  ctx.stroke();
+
   ctx.fillStyle = pal.line;
   ctx.beginPath();
-  ctx.arc(w / 2, h / 2, 15, 0, Math.PI * 2);
+  ctx.arc(w / 2, h / 2, 18, 0, Math.PI * 2);
   ctx.fill();
 
-  // Penalty boxes (Cyan top / Orange bottom)
+  // Penalty boxes (Electric Cyan top / Hyper Orange bottom)
   const boxW = 460;
   const boxH = 225;
-  ctx.strokeStyle = 'rgba(0, 229, 255, 0.85)';
+  ctx.lineWidth = 7;
+  ctx.shadowColor = '#00F0FF';
+  ctx.strokeStyle = 'rgba(0, 240, 255, 0.95)';
   ctx.strokeRect((w - boxW) / 2, pad, boxW, boxH);
 
-  ctx.strokeStyle = 'rgba(255, 122, 26, 0.85)';
+  ctx.shadowColor = '#FF6B00';
+  ctx.strokeStyle = 'rgba(255, 107, 0, 0.95)';
   ctx.strokeRect((w - boxW) / 2, h - pad - boxH, boxW, boxH);
 
+  ctx.shadowBlur = 0;
+
   // Attacking lane chevrons
-  ctx.fillStyle = 'rgba(0, 229, 255, 0.16)';
+  ctx.fillStyle = 'rgba(0, 240, 255, 0.24)';
   ctx.beginPath();
   ctx.moveTo(w / 2, h * 0.34);
   ctx.lineTo(w / 2 + 58, h * 0.30);
@@ -180,7 +207,7 @@ function createPitchTexture(mapDef: MapDefinition): THREE.CanvasTexture {
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = 'rgba(255, 122, 26, 0.16)';
+  ctx.fillStyle = 'rgba(255, 107, 0, 0.24)';
   ctx.beginPath();
   ctx.moveTo(w / 2, h * 0.66);
   ctx.lineTo(w / 2 + 58, h * 0.70);
@@ -203,22 +230,24 @@ function createEnergyBarrierTexture(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, 256, 256);
 
   const grad = ctx.createLinearGradient(0, 256, 0, 0);
-  grad.addColorStop(0, 'rgba(255,255,255,0.45)');
-  grad.addColorStop(0.25, 'rgba(255,255,255,0.13)');
-  grad.addColorStop(0.85, 'rgba(255,255,255,0.04)');
-  grad.addColorStop(1, 'rgba(255,255,255,0.28)');
+  grad.addColorStop(0, 'rgba(255,255,255,0.62)');
+  grad.addColorStop(0.22, 'rgba(255,255,255,0.16)');
+  grad.addColorStop(0.84, 'rgba(255,255,255,0.06)');
+  grad.addColorStop(1, 'rgba(255,255,255,0.44)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.26)';
-  ctx.lineWidth = 2;
+  // Crisp glowing horizontal neon scanlines & vertical circuit ribs
+  ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+  ctx.lineWidth = 2.5;
   for (let y = 16; y < 256; y += 32) {
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(256, y);
     ctx.stroke();
   }
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.26)';
+  ctx.lineWidth = 2;
   for (let x = -256; x < 512; x += 48) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
@@ -289,19 +318,23 @@ export class SkyballStadium {
     const mapDef = initialMap ?? getMapDefinition(DEFAULT_LOBBY_MAP_ID);
     this.barrierTex = createEnergyBarrierTexture();
 
+    const pitchTex = createPitchTexture(mapDef);
     this.pitchMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        map: createPitchTexture(mapDef),
-        roughness: 0.42,
-        metalness: 0.25,
+        map: pitchTex,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap: pitchTex,
+        emissiveIntensity: 0.34,
+        roughness: 0.34,
+        metalness: 0.42,
       })
     );
 
     this.deckMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: mapDef.tileSideColor,
-        roughness: 0.62,
-        metalness: 0.45,
+        color: 0x0a0b16,
+        roughness: 0.48,
+        metalness: 0.72,
       })
     );
 
@@ -310,7 +343,7 @@ export class SkyballStadium {
         color: new THREE.Color(mapDef.badgeColor),
         map: this.barrierTex,
         transparent: true,
-        opacity: 0.5,
+        opacity: 0.56,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -318,11 +351,11 @@ export class SkyballStadium {
 
     this.bankRampMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x1b2333,
+        color: 0x0d0e1a,
         emissive: new THREE.Color(mapDef.badgeColor),
-        emissiveIntensity: 0.35,
-        roughness: 0.35,
-        metalness: 0.72,
+        emissiveIntensity: 0.65,
+        roughness: 0.28,
+        metalness: 0.82,
       })
     );
 
@@ -330,55 +363,55 @@ export class SkyballStadium {
       new THREE.MeshStandardMaterial({
         color: new THREE.Color(mapDef.badgeColor),
         emissive: new THREE.Color(mapDef.badgeColor),
-        emissiveIntensity: 1.25,
-        roughness: 0.25,
-        metalness: 0.75,
+        emissiveIntensity: 1.95,
+        roughness: 0.18,
+        metalness: 0.8,
       })
     );
 
     this.pylonMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x242a38,
-        roughness: 0.45,
-        metalness: 0.78,
+        color: 0x0d0e1a,
+        roughness: 0.32,
+        metalness: 0.88,
       })
     );
 
     this.powerUpRingMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x38e8ff,
-        emissive: 0x06b6d4,
-        emissiveIntensity: 1.35,
-        roughness: 0.22,
+        color: 0x00f0ff,
+        emissive: 0x00f0ff,
+        emissiveIntensity: 1.85,
+        roughness: 0.18,
         metalness: 0.6,
       })
     );
 
     this.bigBoostOrbMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffd147,
-        emissive: 0xff9f1c,
-        emissiveIntensity: 2.1,
-        roughness: 0.16,
+        color: 0xfcee0a,
+        emissive: 0xfcee0a,
+        emissiveIntensity: 2.35,
+        roughness: 0.14,
         metalness: 0.4,
       })
     );
 
     this.smallBoostMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xfde047,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 1.65,
-        roughness: 0.22,
+        color: 0xfcee0a,
+        emissive: 0xffaa00,
+        emissiveIntensity: 1.9,
+        roughness: 0.18,
         metalness: 0.5,
       })
     );
 
     this.padSocketMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x1c2230,
-        roughness: 0.45,
-        metalness: 0.8,
+        color: 0x0a0b16,
+        roughness: 0.36,
+        metalness: 0.86,
       })
     );
 
@@ -726,6 +759,10 @@ export class SkyballStadium {
       { key: 'pad-ne', x: 20.5, z: -15.0 },
       { key: 'pad-sw', x: -20.5, z: 15.0 },
       { key: 'pad-se', x: 20.5, z: 15.0 },
+      { key: 'pad-mid-w', x: -24.0, z: 0 },
+      { key: 'pad-mid-e', x: 24.0, z: 0 },
+      { key: 'pad-n-slot', x: 0, z: -21.5 },
+      { key: 'pad-s-slot', x: 0, z: 21.5 },
     ];
   }
 
@@ -763,7 +800,9 @@ export class SkyballStadium {
   }
 
   public applyMapTheme(mapDef: MapDefinition): void {
-    this.pitchMat.map = createPitchTexture(mapDef);
+    const pitchTex = createPitchTexture(mapDef);
+    this.pitchMat.map = pitchTex;
+    this.pitchMat.emissiveMap = pitchTex;
     this.pitchMat.needsUpdate = true;
     this.deckMat.color.setHex(mapDef.tileSideColor);
     this.wallMat.color.set(mapDef.badgeColor);
@@ -782,8 +821,9 @@ export class SkyballStadium {
     nowEpoch = Date.now()
   ): void {
     if (!this.group.visible) return;
-    this.barrierTex.offset.x = (elapsedSec * 0.08) % 1;
-    const pulse = 0.14 + Math.sin(elapsedSec * 3.4) * 0.06;
+    this.barrierTex.offset.x = (elapsedSec * 0.11) % 1;
+    this.trimMat.emissiveIntensity = 1.75 + Math.sin(elapsedSec * 3.8) * 0.35;
+    const pulse = 0.16 + Math.sin(elapsedSec * 3.4) * 0.06;
     for (const mat of this.goalLineMats) {
       mat.opacity = pulse;
     }

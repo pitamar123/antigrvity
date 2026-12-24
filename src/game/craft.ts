@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 import type { CraftStyle } from '../types/game';
-import { CRAFT_HOVER_HEIGHT } from './constants';
+import { CRAFT_HOVER_HEIGHT, isRgbChroma, resolveNeonHex } from './constants';
 import { getContactShadowTexture, getCraftHullTexture, getSoftGlowTexture } from './textures';
 
 export function getDamageColor(damage: number): string {
-  if (damage >= 120) return '#ff3355';
-  if (damage >= 75) return '#ff7b29';
-  if (damage >= 35) return '#ffd000';
-  return '#ffffff';
+  if (damage >= 120) return '#FF0055';
+  if (damage >= 75) return '#FF6B00';
+  if (damage >= 35) return '#FCEE0A';
+  return '#00F0FF';
 }
 
 interface CommonCraftGeos {
   bumperRing: THREE.TorusGeometry;
   accentRail: THREE.TorusGeometry;
+  rgbUnderglowRing: THREE.TorusGeometry;
   flameOuter: THREE.ConeGeometry;
   flameInner: THREE.ConeGeometry;
   shadowPlane: THREE.PlaneGeometry;
@@ -175,6 +176,7 @@ function getCommonGeos(): CommonCraftGeos {
   commonGeos = {
     bumperRing: new THREE.TorusGeometry(1.06, 0.115, 10, 24),
     accentRail: new THREE.TorusGeometry(1.08, 0.045, 6, 24),
+    rgbUnderglowRing: new THREE.TorusGeometry(1.02, 0.052, 6, 28),
     flameOuter,
     flameInner,
     shadowPlane,
@@ -209,6 +211,8 @@ export class HoverCraftRig {
 
   private liveryMat: THREE.MeshStandardMaterial;
   private accentEmissiveMat: THREE.MeshStandardMaterial;
+  private rgbUnderglowMat: THREE.MeshStandardMaterial;
+  private rgbScratch = new THREE.Color();
   private thrusterOuterMat: THREE.ShaderMaterial;
   private thrusterInnerMat: THREE.ShaderMaterial;
   private thrusterFlamesOuter: THREE.Mesh[] = [];
@@ -228,6 +232,7 @@ export class HoverCraftRig {
   private contactShadowMat: THREE.MeshBasicMaterial;
   private repulsorGlow: THREE.Mesh;
   private repulsorGlowMat: THREE.MeshBasicMaterial;
+  private rgbUnderglowRing: THREE.Mesh;
 
   private nametagSprite: THREE.Sprite;
   private nametagCanvas: HTMLCanvasElement;
@@ -257,14 +262,17 @@ export class HoverCraftRig {
     this.bobSeed = Math.random() * Math.PI * 2;
 
     const geos = getCommonGeos();
-    const teamColor = new THREE.Color(colorHex);
+    const initialHex = resolveNeonHex(colorHex, 0, this.bobSeed * 0.16);
+    const teamColor = new THREE.Color(initialHex);
 
     this.liveryMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: teamColor,
         map: getCraftHullTexture(craftStyle),
-        roughness: craftStyle === 'ice_breaker' ? 0.34 : craftStyle === 'magma_drifter' ? 0.42 : 0.22,
-        metalness: craftStyle === 'magma_drifter' ? 0.78 : 0.66,
+        emissive: teamColor,
+        emissiveIntensity: 0.24,
+        roughness: craftStyle === 'ice_breaker' ? 0.28 : craftStyle === 'magma_drifter' ? 0.34 : 0.2,
+        metalness: craftStyle === 'magma_drifter' ? 0.8 : 0.72,
       })
     );
 
@@ -272,9 +280,19 @@ export class HoverCraftRig {
       new THREE.MeshStandardMaterial({
         color: teamColor,
         emissive: teamColor,
-        emissiveIntensity: craftStyle === 'cyber_speeder' ? 1.9 : 1.3,
-        roughness: 0.22,
+        emissiveIntensity: craftStyle === 'cyber_speeder' ? 2.45 : 1.95,
+        roughness: 0.16,
         metalness: 0.4,
+      })
+    );
+
+    this.rgbUnderglowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x00f0ff,
+        emissive: 0x00f0ff,
+        emissiveIntensity: 2.35,
+        roughness: 0.15,
+        metalness: 0.3,
       })
     );
 
@@ -282,14 +300,14 @@ export class HoverCraftRig {
       new THREE.MeshStandardMaterial({
         color:
           craftStyle === 'cyber_speeder'
-            ? 0x101426
+            ? 0x080912
             : craftStyle === 'ice_breaker'
-              ? 0xdce8f2
+              ? 0x182a3e
               : craftStyle === 'magma_drifter'
-                ? 0x262120
-                : 0x252a35,
-        roughness: craftStyle === 'ice_breaker' ? 0.35 : 0.42,
-        metalness: craftStyle === 'ice_breaker' ? 0.35 : 0.74,
+                ? 0x110c0e
+                : 0x0d0e1a,
+        roughness: 0.34,
+        metalness: 0.84,
       })
     );
 
@@ -297,12 +315,12 @@ export class HoverCraftRig {
       new THREE.MeshStandardMaterial({
         color:
           craftStyle === 'magma_drifter'
-            ? 0x594d46
+            ? 0x3b302e
             : craftStyle === 'ice_breaker'
-              ? 0x7ba4c4
-              : 0xcbd3df,
-        roughness: 0.26,
-        metalness: 0.88,
+              ? 0x3e6a8c
+              : 0x2a3144,
+        roughness: 0.24,
+        metalness: 0.9,
       })
     );
 
@@ -310,31 +328,33 @@ export class HoverCraftRig {
       new THREE.MeshStandardMaterial({
         color:
           craftStyle === 'cyber_speeder'
-            ? 0xff2eb0
+            ? 0xff0055
             : craftStyle === 'ice_breaker'
-              ? 0x5eead4
+              ? 0x00ffcc
               : craftStyle === 'magma_drifter'
-                ? 0xff7a22
-                : 0xc7974d,
+                ? 0xff6b00
+                : 0xfcee0a,
         emissive:
           craftStyle === 'cyber_speeder'
-            ? 0xff1e9c
-            : craftStyle === 'magma_drifter'
-              ? 0xff4c12
-              : 0x000000,
-        emissiveIntensity: craftStyle === 'cyber_speeder' ? 1.4 : craftStyle === 'magma_drifter' ? 1.25 : 0,
-        roughness: 0.28,
-        metalness: 0.84,
+            ? 0xff0055
+            : craftStyle === 'ice_breaker'
+              ? 0x00ffcc
+              : craftStyle === 'magma_drifter'
+                ? 0xff5500
+                : 0xfcee0a,
+        emissiveIntensity: craftStyle === 'cyber_speeder' ? 2.0 : 1.45,
+        roughness: 0.2,
+        metalness: 0.78,
       })
     );
 
     const canopyMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: craftStyle === 'ice_breaker' ? 0x18384d : 0x0c1526,
-        emissive: craftStyle === 'cyber_speeder' ? teamColor : 0x000000,
-        emissiveIntensity: craftStyle === 'cyber_speeder' ? 0.32 : 0,
+        color: 0x050812,
+        emissive: teamColor,
+        emissiveIntensity: craftStyle === 'cyber_speeder' ? 0.55 : 0.28,
         roughness: 0.06,
-        metalness: 0.9,
+        metalness: 0.92,
       })
     );
 
@@ -375,16 +395,16 @@ export class HoverCraftRig {
               float nozzleHot = smoothstep(0.45, 1.0, vUv.y);
               float rim = pow(abs(dot(normalize(vNormal), normalize(vViewDir))), 1.35);
               float pulse = 0.85 + 0.15 * sin(vUv.y * 18.0 - uTime * 34.0);
-              vec3 col = mix(uColor, vec3(1.0, 0.96, 0.86), nozzleHot * (0.45 + 0.45 * uCore));
-              float alpha = tipFade * rim * pulse * (0.62 + 0.34 * uCore);
+              vec3 col = mix(uColor, vec3(1.0, 0.98, 0.92), nozzleHot * (0.45 + 0.45 * uCore));
+              float alpha = tipFade * rim * pulse * (0.72 + 0.32 * uCore);
               gl_FragColor = vec4(col, alpha);
             }
           `,
         })
       );
 
-    this.thrusterOuterMat = makePlasmaMat(teamColor, 0.2);
-    this.thrusterInnerMat = makePlasmaMat(new THREE.Color(0xfff4d6), 1.0);
+    this.thrusterOuterMat = makePlasmaMat(teamColor, 0.22);
+    this.thrusterInnerMat = makePlasmaMat(new THREE.Color(0xf4fcff), 1.0);
 
     // Build map-specific 3D vehicle chassis!
     if (craftStyle === 'hover_racer') {
@@ -399,12 +419,19 @@ export class HoverCraftRig {
       this.buildSkyChariot(geos, chassisMat, trimMetalMat, goldOrAccentMat, canopyMat);
     }
 
-    // Grounded soft AO contact shadow + repulsor light pool
+    // Animated pulsing RGB neon underglow strip mounted beneath EVERY craft chassis!
+    this.rgbUnderglowRing = new THREE.Mesh(geos.rgbUnderglowRing, this.rgbUnderglowMat);
+    this.rgbUnderglowRing.rotation.x = Math.PI / 2;
+    this.rgbUnderglowRing.scale.set(0.95, 1.12, 0.85);
+    this.rgbUnderglowRing.position.y = -0.14;
+    this.body.add(this.rgbUnderglowRing);
+
+    // Grounded soft AO contact shadow + vivid RGB repulsor underglow light pool
     this.contactShadowMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         map: getContactShadowTexture(),
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.82,
         depthWrite: false,
       })
     );
@@ -417,12 +444,13 @@ export class HoverCraftRig {
         map: getSoftGlowTexture(),
         color: teamColor,
         transparent: true,
-        opacity: 0.32,
+        opacity: 0.48,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     this.repulsorGlow = new THREE.Mesh(geos.glowPlane, this.repulsorGlowMat);
+    this.repulsorGlow.scale.setScalar(1.22);
     this.repulsorGlow.position.y = -(CRAFT_HOVER_HEIGHT - 0.055);
     this.root.add(this.repulsorGlow);
 
@@ -909,6 +937,10 @@ export class HoverCraftRig {
     this.addEnginePod(geos, 0.44, 0.16, 0.96, ironMat, emberMat, 1.2);
   }
 
+  public getLiveColorHex(elapsedSec: number): string {
+    return resolveNeonHex(this.colorHex, elapsedSec, this.bobSeed * 0.16);
+  }
+
   public setAppearance(nickname: string, colorHex: string, isHost = false): void {
     const colorChanged = this.colorHex !== colorHex;
     const nameChanged = this.nickname !== nickname;
@@ -919,8 +951,9 @@ export class HoverCraftRig {
     this.isHost = isHost;
 
     if (colorChanged) {
-      const c = new THREE.Color(colorHex);
+      const c = this.rgbScratch.set(resolveNeonHex(colorHex, 0, this.bobSeed * 0.16));
       this.liveryMat.color.copy(c);
+      this.liveryMat.emissive.copy(c);
       this.accentEmissiveMat.color.copy(c);
       this.accentEmissiveMat.emissive.copy(c);
       this.thrusterOuterMat.uniforms.uColor.value.copy(c);
@@ -956,52 +989,69 @@ export class HoverCraftRig {
     const nameText = this.isHost ? `★ ${this.nickname}` : this.nickname;
     const dmgText = this.showDamage ? `${damage}%` : '';
 
-    ctx.font = '700 40px Outfit, system-ui, sans-serif';
-    const nameW = Math.min(280, ctx.measureText(nameText).width);
+    ctx.font = '800 38px Orbitron, Outfit, system-ui, sans-serif';
+    const nameW = Math.min(285, ctx.measureText(nameText).width);
 
     let dmgW = 0;
     if (this.showDamage) {
-      ctx.font = '800 42px Outfit, system-ui, sans-serif';
+      ctx.font = '900 40px Orbitron, Outfit, system-ui, sans-serif';
       dmgW = ctx.measureText(dmgText).width + 26;
     }
 
     const totalContentW = nameW + (this.showDamage ? 18 + dmgW : 0);
-    const pillW = Math.min(490, totalContentW + 56);
+    const pillW = Math.min(494, totalContentW + 58);
     const pillH = 74;
     const px = (canvas.width - pillW) / 2;
     const py = (canvas.height - pillH) / 2;
+    const cut = 18;
 
-    ctx.fillStyle = 'rgba(14, 18, 28, 0.86)';
+    // Sharp Cyberpunk 2077 angled cut-corner polygon
     ctx.beginPath();
-    ctx.roundRect(px, py, pillW, pillH, 37);
+    ctx.moveTo(px + cut, py);
+    ctx.lineTo(px + pillW, py);
+    ctx.lineTo(px + pillW, py + pillH - cut);
+    ctx.lineTo(px + pillW - cut, py + pillH);
+    ctx.lineTo(px, py + pillH);
+    ctx.lineTo(px, py + cut);
+    ctx.closePath();
+
+    ctx.fillStyle = 'rgba(7, 7, 13, 0.90)';
     ctx.fill();
 
-    ctx.strokeStyle = this.colorHex;
-    ctx.lineWidth = 4;
+    if (isRgbChroma(this.colorHex)) {
+      const grad = ctx.createLinearGradient(px, py, px + pillW, py + pillH);
+      grad.addColorStop(0, '#FF0055');
+      grad.addColorStop(0.28, '#FCEE0A');
+      grad.addColorStop(0.55, '#00F0FF');
+      grad.addColorStop(0.82, '#9D00FF');
+      grad.addColorStop(1, '#FF0055');
+      ctx.strokeStyle = grad;
+    } else {
+      ctx.strokeStyle = this.colorHex;
+    }
+    ctx.lineWidth = 4.5;
     ctx.stroke();
 
     const cy = canvas.height / 2 + 2;
     if (this.showDamage) {
       const startX = (canvas.width - totalContentW) / 2;
-      ctx.font = '700 40px Outfit, system-ui, sans-serif';
+      ctx.font = '800 36px Orbitron, Outfit, system-ui, sans-serif';
       ctx.fillStyle = '#f8fafc';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(nameText, startX, cy, 280);
+      ctx.fillText(nameText, startX, cy, 285);
 
       const badgeX = startX + nameW + 18;
       const dmgColor = getDamageColor(damage);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
-      ctx.beginPath();
-      ctx.roundRect(badgeX, py + 11, dmgW, pillH - 22, 18);
-      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillRect(badgeX, py + 12, dmgW, pillH - 24);
 
-      ctx.font = '800 40px Outfit, system-ui, sans-serif';
+      ctx.font = '900 36px Orbitron, Outfit, system-ui, sans-serif';
       ctx.fillStyle = dmgColor;
       ctx.textAlign = 'center';
       ctx.fillText(dmgText, badgeX + dmgW / 2, cy);
     } else {
-      ctx.font = '700 44px Outfit, system-ui, sans-serif';
+      ctx.font = '800 40px Orbitron, Outfit, system-ui, sans-serif';
       ctx.fillStyle = '#f8fafc';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1042,11 +1092,11 @@ export class HoverCraftRig {
 
     const flicker = 0.86 + Math.sin(params.elapsed * 48 + this.bobSeed) * 0.2;
     const flameLen = params.superBoost
-      ? 2.35 * flicker
+      ? 2.45 * flicker
       : params.boosting
-        ? 1.5 * flicker
-        : 0.48 * flicker;
-    const flameRadius = params.superBoost ? 1.45 : params.boosting ? 1.12 : 0.72;
+        ? 1.6 * flicker
+        : 0.52 * flicker;
+    const flameRadius = params.superBoost ? 1.48 : params.boosting ? 1.15 : 0.74;
 
     for (const outer of this.thrusterFlamesOuter) {
       outer.scale.set(flameRadius, flameLen, flameRadius);
@@ -1055,12 +1105,37 @@ export class HoverCraftRig {
       inner.scale.set(flameRadius * 0.85, flameLen * 0.85, flameRadius * 0.85);
     }
 
-    this.thrusterOuterMat.uniforms.uColor.value.set(params.superBoost ? '#ffb82e' : this.colorHex);
+    // Smooth zero-GC animated RGB cycle for every craft's underglow + full RGB Chroma livery!
+    const rgbHue = ((params.elapsed * 0.24 + this.bobSeed * 0.16) % 1 + 1) % 1;
+    const rgbPulse = 0.82 + 0.24 * Math.sin(params.elapsed * 5.2 + this.bobSeed);
+    const isChroma = isRgbChroma(this.colorHex);
+
+    this.rgbScratch.setHSL(rgbHue, 1.0, 0.54);
+    this.rgbUnderglowMat.color.copy(this.rgbScratch);
+    this.rgbUnderglowMat.emissive.copy(this.rgbScratch);
+    this.rgbUnderglowMat.emissiveIntensity =
+      (params.superBoost ? 3.0 : params.boosting ? 2.6 : 2.0) * rgbPulse;
+
+    if (isChroma) {
+      this.liveryMat.color.copy(this.rgbScratch);
+      this.liveryMat.emissive.copy(this.rgbScratch);
+      this.accentEmissiveMat.color.copy(this.rgbScratch);
+      this.accentEmissiveMat.emissive.copy(this.rgbScratch);
+      this.thrusterOuterMat.uniforms.uColor.value.copy(
+        params.superBoost ? this.rgbScratch.setHex(0xfcee0a) : this.rgbScratch
+      );
+    } else {
+      this.thrusterOuterMat.uniforms.uColor.value.set(
+        params.superBoost ? '#FCEE0A' : this.colorHex
+      );
+    }
+
     this.thrusterOuterMat.uniforms.uTime.value = params.elapsed;
     this.thrusterInnerMat.uniforms.uTime.value = params.elapsed;
-    this.accentEmissiveMat.emissiveIntensity = params.superBoost ? 2.2 : params.boosting ? 1.65 : 1.15;
+    this.accentEmissiveMat.emissiveIntensity =
+      (params.superBoost ? 2.8 : params.boosting ? 2.25 : 1.75) * (0.9 + 0.12 * rgbPulse);
 
-    // Grounded contact shadow + repulsor light pool
+    // Grounded contact shadow + pulsing RGB / neon repulsor underglow light pool
     const onSurface =
       params.alive && params.y >= CRAFT_HOVER_HEIGHT - 0.35 && params.y < CRAFT_HOVER_HEIGHT + 2.6;
     this.contactShadow.visible = onSurface;
@@ -1070,14 +1145,21 @@ export class HoverCraftRig {
       this.contactShadow.position.y = groundRelY;
       this.contactShadow.rotation.y = params.yaw;
       this.contactShadow.scale.setScalar(0.92 + (1 - airFade) * 0.3);
-      this.contactShadowMat.opacity = 0.78 * airFade;
+      this.contactShadowMat.opacity = 0.82 * airFade;
 
       this.repulsorGlow.position.y = groundRelY + 0.015;
       this.repulsorGlowMat.opacity =
-        (params.superBoost ? 0.52 : params.boosting ? 0.42 : 0.24) * airFade;
-      this.repulsorGlowMat.color.set(
-        params.anchor ? '#c06cff' : params.superBoost ? '#ffc838' : this.colorHex
-      );
+        (params.superBoost ? 0.72 : params.boosting ? 0.62 : 0.42) * airFade * rgbPulse;
+      if (params.anchor) {
+        this.repulsorGlowMat.color.setHex(0x9d00ff);
+      } else if (params.superBoost) {
+        this.repulsorGlowMat.color.setHex(0xfcee0a);
+      } else if (isChroma) {
+        this.repulsorGlowMat.color.setHSL(rgbHue, 1.0, 0.55);
+      } else {
+        // Blend player's neon hue with subtle RGB underglow pulse so every craft glows vividly on dark asphalt!
+        this.repulsorGlowMat.color.set(this.colorHex).lerp(this.rgbScratch.setHSL(rgbHue, 1.0, 0.54), 0.32);
+      }
     } else {
       this.repulsorGlowMat.opacity = 0;
     }

@@ -24,7 +24,13 @@ import {
   Waves,
   Zap,
 } from 'lucide-react';
-import { POWERUP_META, TEAM_COLORS } from '../game/constants';
+import {
+  getNeonSwatchBackground,
+  getUiTextColor,
+  isRgbChroma,
+  POWERUP_META,
+  TEAM_COLORS,
+} from '../game/constants';
 import { getDamageColor } from '../game/craft';
 import type { ConnectionQuality, HudSnapshot, PowerUpType, QualityTier } from '../types/game';
 import { ConnectionBadge } from './ConnectionBadge';
@@ -100,10 +106,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const heldMeta = hud.heldPowerUp ? POWERUP_META[hud.heldPowerUp] : null;
   const dmgColor = getDamageColor(hud.damage);
   const stabilityColor =
-    hud.stability >= 65 ? '#34d399' : hud.stability >= 35 ? '#fbbf24' : '#fb7185';
+    hud.stability >= 65 ? '#39FF14' : hud.stability >= 35 ? '#FCEE0A' : '#FF0055';
   const dangerDamage = !isSkyball && hud.damage >= 100;
   const fpsColor =
-    hud.fps >= 50 ? 'text-emerald-300' : hud.fps >= 30 ? 'text-amber-300' : 'text-rose-300';
+    hud.fps >= 50 ? 'text-[#39FF14]' : hud.fps >= 30 ? 'text-[#FCEE0A]' : 'text-[#FF0055]';
   const hasAnyActiveBuff =
     hud.superBoostRemaining > 0 ||
     hud.shieldRemaining > 0 ||
@@ -122,21 +128,21 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         {/* Top-Left: Alive Count / Ball-Cam Toggle / Map + Phase Badge / Mobile Damage % / Optional FPS */}
         <div className="flex flex-wrap items-center gap-2">
           {!isSkyball ? (
-            <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#111622]/76 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
-              <Users className="h-4 w-4 text-cyan-300" />
-              <div className="font-display text-sm font-bold text-white">
+            <div className="cyber-cut-sm flex items-center gap-2 border border-[#FCEE0A]/55 bg-[#07070D]/88 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
+              <Users className="h-4 w-4 text-[#00F0FF]" />
+              <div className="font-display text-sm font-black text-[#FCEE0A]">
                 {hud.aliveCount}
                 <span className="text-white/45"> / {hud.totalCount}</span>
               </div>
-              <span className="hidden text-[11px] font-semibold tracking-wider text-white/60 uppercase sm:inline">
+              <span className="hidden text-[10px] font-black tracking-widest text-[#00F0FF]/80 uppercase sm:inline">
                 Alive
               </span>
             </div>
           ) : (
             <div className="pointer-events-auto flex items-center gap-1.5">
-              <div className="flex items-center gap-2 rounded-xl border border-cyan-300/30 bg-[#111622]/78 px-3 py-2 backdrop-blur-md">
-                <Trophy className="h-4 w-4 text-cyan-300" />
-                <span className="font-display text-xs font-extrabold tracking-wider text-white uppercase">
+              <div className="cyber-cut-sm flex items-center gap-2 border border-[#00F0FF]/55 bg-[#07070D]/88 px-3 py-2 backdrop-blur-md">
+                <Trophy className="h-4 w-4 text-[#FCEE0A]" />
+                <span className="font-display text-xs font-black tracking-wider text-[#00F0FF] uppercase">
                   SKYBALL
                 </span>
               </div>
@@ -145,15 +151,15 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   type="button"
                   onClick={onToggleBallCam}
                   title="Toggle Ball-Cam (C or Tab)"
-                  className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-extrabold tracking-wider uppercase backdrop-blur-md transition active:scale-95 ${
+                  className={`cyber-cut-sm flex h-9 items-center gap-1.5 border px-2.5 text-[11px] font-black tracking-wider uppercase backdrop-blur-md transition active:scale-95 ${
                     hud.ballCamEnabled
-                      ? 'border-cyan-300/70 bg-cyan-500/25 text-cyan-100 shadow-[0_0_14px_rgba(0,229,255,0.28)]'
-                      : 'border-white/15 bg-[#111622]/78 text-white/65 hover:border-white/35'
+                      ? 'border-[#00F0FF] bg-[#00F0FF]/20 text-[#00F0FF] shadow-[0_0_16px_rgba(0,240,255,0.32)]'
+                      : 'border-white/20 bg-[#07070D]/85 text-white/65 hover:border-[#FCEE0A]'
                   }`}
                 >
                   <Crosshair className="h-3.5 w-3.5" />
                   <span>{hud.ballCamEnabled ? 'BALL CAM' : 'CAR CAM'}</span>
-                  {!touch && <span className="font-mono text-[10px] opacity-70">[C]</span>}
+                  {!touch && <span className="font-mono text-[10px] text-[#FCEE0A]">[C]</span>}
                 </button>
               )}
             </div>
@@ -162,27 +168,27 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           {/* Mobile Stability + Damage Pill (SKYCRASH only) */}
           {!isSkyball && touch && hud.localAlive && (
             <div
-              className={`flex items-baseline gap-1.5 rounded-xl border bg-[#111622]/82 px-3 py-1.5 backdrop-blur-md ${
+              className={`cyber-cut-sm flex items-baseline gap-1.5 border bg-[#07070D]/90 px-3 py-1.5 backdrop-blur-md ${
                 dangerDamage
-                  ? 'animate-pulse border-rose-400/70 shadow-[0_0_16px_rgba(255,51,85,0.45)]'
-                  : 'border-white/15'
+                  ? 'animate-pulse border-[#FF0055] shadow-[0_0_18px_rgba(255,0,85,0.55)]'
+                  : 'border-[#00F0FF]/40'
               }`}
             >
               <span className="font-display text-base font-black leading-none" style={{ color: stabilityColor }}>
                 {hud.stability}%
               </span>
-              <span className="text-[9px] font-bold tracking-wider text-white/50 uppercase">HULL</span>
-              <span className="text-white/25">·</span>
+              <span className="text-[9px] font-black tracking-wider text-white/55 uppercase">HULL</span>
+              <span className="text-[#00F0FF]/40">//</span>
               <span className="font-display text-base font-black leading-none" style={{ color: dmgColor }}>
                 {hud.damage}%
               </span>
-              <span className="text-[9px] font-bold tracking-wider text-white/50 uppercase">KB</span>
+              <span className="text-[9px] font-black tracking-wider text-white/55 uppercase">KB</span>
             </div>
           )}
 
           {/* Map & Phase Indicator */}
           <div
-            className={`hidden items-center gap-2 rounded-xl border border-white/12 bg-[#111622]/70 px-3 py-2 text-xs backdrop-blur-md ${
+            className={`cyber-cut-sm hidden items-center gap-2 border border-[#00F0FF]/35 bg-[#07070D]/85 px-3 py-2 text-xs backdrop-blur-md ${
               isSkyball ? '2xl:flex' : 'sm:flex'
             }`}
           >
@@ -190,22 +196,22 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               className="h-2 w-2 rounded-full"
               style={{
                 backgroundColor: hud.mapBadgeColor,
-                boxShadow: `0 0 8px ${hud.mapBadgeColor}`,
+                boxShadow: `0 0 10px ${hud.mapBadgeColor}`,
               }}
             />
-            <span className="font-bold tracking-wide text-white">{hud.mapName}</span>
+            <span className="font-black tracking-wide text-white uppercase">{hud.mapName}</span>
             {!isSkyball && (
               <>
-                <span className="text-white/30">·</span>
+                <span className="text-[#00F0FF]/45">//</span>
                 <span
-                  className={`font-semibold tracking-wider uppercase ${
-                    hud.shrinkPhaseLabel === 'Sudden Death!' ? 'text-rose-300' : 'text-amber-200/90'
+                  className={`font-black tracking-wider uppercase ${
+                    hud.shrinkPhaseLabel === 'Sudden Death!' ? 'text-[#FF0055]' : 'text-[#FCEE0A]'
                   }`}
                 >
                   {hud.shrinkPhaseLabel}
                 </span>
-                <span className="hidden text-white/30 lg:inline">·</span>
-                <span className="hidden text-[11px] font-medium text-white/55 lg:inline">{modeLabel}</span>
+                <span className="hidden text-[#00F0FF]/45 lg:inline">//</span>
+                <span className="hidden text-[11px] font-bold text-white/55 lg:inline">{modeLabel}</span>
               </>
             )}
           </div>
@@ -213,10 +219,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           {/* Active Tactical Arena Event Badge (SKYCRASH) */}
           {!isSkyball && hud.activeArenaEventLabel && (
             <div
-              className="flex items-center gap-1.5 rounded-xl border bg-[#111622]/82 px-3 py-2 text-[11px] font-extrabold tracking-wider uppercase backdrop-blur-md"
+              className="cyber-cut-sm flex items-center gap-1.5 border bg-[#07070D]/90 px-3 py-2 text-[11px] font-black tracking-wider uppercase backdrop-blur-md"
               style={{
-                borderColor: `${hud.activeArenaEventColor ?? '#22d3ee'}88`,
-                color: hud.activeArenaEventColor ?? '#22d3ee',
+                borderColor: `${hud.activeArenaEventColor ?? '#00F0FF'}bb`,
+                color: hud.activeArenaEventColor ?? '#00F0FF',
+                boxShadow: `0 0 18px ${hud.activeArenaEventColor ?? '#00F0FF'}35`,
               }}
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -226,7 +233,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
           {/* Optional Live FPS Counter */}
           {showFps && (
-            <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#111622]/78 px-2.5 py-2 font-mono text-xs font-bold backdrop-blur-md">
+            <div className="cyber-cut-sm flex items-center gap-1.5 border border-[#39FF14]/45 bg-[#07070D]/88 px-2.5 py-2 font-mono text-xs font-black backdrop-blur-md">
               <Activity className={`h-3.5 w-3.5 ${fpsColor}`} />
               <span className={fpsColor}>{hud.fps} FPS</span>
             </div>
@@ -249,19 +256,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               type="button"
               onClick={onCycleQuality}
               title={`Graphics Quality: ${QUALITY_SHORT[quality]} (click to cycle)`}
-              className="flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111622]/75 px-2.5 text-[11px] font-bold tracking-wider text-white/85 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95 sm:h-9"
+              className="cyber-cut-sm flex h-11 items-center gap-1.5 border border-[#00F0FF]/35 bg-[#07070D]/86 px-2.5 text-[11px] font-black tracking-wider text-white backdrop-blur-md transition hover:border-[#FCEE0A] active:scale-95 sm:h-9"
             >
-              <Gauge className="h-3.5 w-3.5 text-amber-300" />
+              <Gauge className="h-3.5 w-3.5 text-[#FCEE0A]" />
               <span>{QUALITY_SHORT[quality]}</span>
             </button>
             <button
               type="button"
               onClick={onToggleFps}
               title={showFps ? 'Hide FPS Counter' : 'Show FPS Counter'}
-              className={`flex h-11 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold tracking-wider backdrop-blur-md transition active:scale-95 sm:h-9 ${
+              className={`cyber-cut-sm flex h-11 items-center gap-1 border px-2.5 text-[11px] font-black tracking-wider backdrop-blur-md transition active:scale-95 sm:h-9 ${
                 showFps
-                  ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200'
-                  : 'border-white/15 bg-[#111622]/75 text-white/70 hover:border-white/30'
+                  ? 'border-[#39FF14]/70 bg-[#39FF14]/15 text-[#39FF14]'
+                  : 'border-[#00F0FF]/35 bg-[#07070D]/86 text-white/70 hover:border-[#00F0FF]'
               }`}
             >
               <span>FPS</span>
@@ -270,15 +277,15 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               type="button"
               onClick={onToggleMute}
               title={muted ? 'Unmute (M)' : 'Mute (M)'}
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#111622]/75 text-white/85 backdrop-blur-md transition hover:border-cyan-400/50 active:scale-95 sm:h-9 sm:w-9"
+              className="cyber-cut-sm flex h-11 w-11 items-center justify-center border border-[#00F0FF]/35 bg-[#07070D]/86 text-white/85 backdrop-blur-md transition hover:border-[#FCEE0A] active:scale-95 sm:h-9 sm:w-9"
             >
-              {muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4 text-cyan-300" />}
+              {muted ? <VolumeX className="h-4 w-4 text-[#FF0055]" /> : <Volume2 className="h-4 w-4 text-[#00F0FF]" />}
             </button>
             <button
               type="button"
               onClick={onExitMatch}
               title="Exit to Lobby"
-              className="flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111622]/75 px-3 text-xs font-semibold text-white/80 backdrop-blur-md transition hover:border-rose-400/50 hover:text-rose-200 active:scale-95 sm:h-9"
+              className="cyber-cut-sm flex h-11 items-center gap-1.5 border border-[#FF0055]/45 bg-[#07070D]/86 px-3 text-xs font-black tracking-wider text-[#FF0055] uppercase backdrop-blur-md transition hover:bg-[#FF0055]/20 active:scale-95 sm:h-9"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Menu</span>
@@ -291,24 +298,28 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               {hud.killFeed.map((evt) => (
                 <div
                   key={evt.id}
-                  className="animate-slide-in flex max-w-[58vw] items-center gap-1.5 rounded-lg border border-white/10 bg-[#111622]/75 px-2.5 py-1 text-[11px] backdrop-blur-md sm:px-3 sm:py-1.5 sm:text-xs"
+                  className="cyber-cut-sm animate-slide-in flex max-w-[58vw] items-center gap-1.5 border border-[#FF0055]/45 bg-[#07070D]/88 px-2.5 py-1 text-[11px] backdrop-blur-md sm:px-3 sm:py-1.5 sm:text-xs"
                 >
                   {evt.killerName ? (
                     <>
-                      <span className="font-bold" style={{ color: evt.killerColor ?? '#fff' }}>
+                      <span className="font-black" style={{ color: getUiTextColor(evt.killerColor) }}>
                         {evt.killerName}
                       </span>
-                      <span className="text-white/55">blasted</span>
-                      <span className="font-bold" style={{ color: evt.victimColor }}>
+                      <span className="text-[10px] font-black tracking-wider text-[#FF0055] uppercase">
+                        FLATLINED
+                      </span>
+                      <span className="font-black" style={{ color: getUiTextColor(evt.victimColor) }}>
                         {evt.victimName}
                       </span>
                     </>
                   ) : (
                     <>
-                      <span className="font-bold" style={{ color: evt.victimColor }}>
+                      <span className="font-black" style={{ color: getUiTextColor(evt.victimColor) }}>
                         {evt.victimName}
                       </span>
-                      <span className="text-white/55">dropped into the abyss</span>
+                      <span className="text-[10px] font-bold tracking-wider text-white/60 uppercase">
+                        dropped into the void
+                      </span>
                     </>
                   )}
                 </div>
@@ -318,28 +329,29 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       </div>
 
-      {/* Top-Center Broadcast Scoreboard (SKYBALL) */}
+      {/* Top-Center Cyberpunk Broadcast Scoreboard (SKYBALL) */}
       {isSkyball && (
         <div className="fixed top-3 left-1/2 -translate-x-1/2 sm:top-4">
-          <div className="flex items-center overflow-hidden rounded-2xl border border-white/18 bg-[#0c111e]/86 shadow-[0_12px_36px_rgba(0,0,0,0.6)] backdrop-blur-xl">
-            <div className="flex items-center gap-2 border-r border-white/10 bg-cyan-500/20 px-3.5 py-1.5 sm:px-5 sm:py-2">
-              <span className="hidden text-[11px] font-extrabold tracking-widest text-cyan-200 uppercase sm:inline">
+          <div className="cyber-cut relative flex items-center overflow-hidden border border-[#00F0FF]/55 bg-[#07070D]/92 shadow-[0_0_32px_rgba(0,240,255,0.22),0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-xl">
+            <div className="animate-rgb-bar absolute inset-x-0 top-0 h-[2.5px]" />
+            <div className="flex items-center gap-2 border-r border-[#00F0FF]/25 bg-[#00F0FF]/16 px-3.5 py-1.5 sm:px-5 sm:py-2">
+              <span className="hidden text-[11px] font-black tracking-widest text-[#00F0FF] uppercase sm:inline">
                 CYAN
               </span>
-              <span className="font-display text-xl font-black text-cyan-200 sm:text-2xl">
+              <span className="font-display text-xl font-black text-[#00F0FF] sm:text-2xl">
                 {hud.skyballScoreCyan}
               </span>
             </div>
 
             <div className="px-3.5 py-1.5 text-center sm:px-5 sm:py-2">
               {hud.skyballOvertime ? (
-                <div className="animate-pulse font-display text-xs font-black tracking-widest text-amber-300 uppercase sm:text-sm">
+                <div className="animate-pulse font-display text-xs font-black tracking-widest text-[#FCEE0A] uppercase sm:text-sm">
                   OVERTIME
                 </div>
               ) : (
                 <div
                   className={`font-display text-base font-black tracking-wider sm:text-lg ${
-                    hud.skyballTimeRemaining <= 15 ? 'animate-pulse text-rose-300' : 'text-white'
+                    hud.skyballTimeRemaining <= 15 ? 'animate-pulse text-[#FF0055]' : 'text-[#FCEE0A]'
                   }`}
                 >
                   {formatClock(hud.skyballTimeRemaining)}
@@ -347,11 +359,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-2 border-l border-white/10 bg-orange-500/20 px-3.5 py-1.5 sm:px-5 sm:py-2">
-              <span className="font-display text-xl font-black text-orange-200 sm:text-2xl">
+            <div className="flex items-center gap-2 border-l border-[#FF6B00]/25 bg-[#FF6B00]/16 px-3.5 py-1.5 sm:px-5 sm:py-2">
+              <span className="font-display text-xl font-black text-[#FF6B00] sm:text-2xl">
                 {hud.skyballScoreOrange}
               </span>
-              <span className="hidden text-[11px] font-extrabold tracking-widest text-orange-200 uppercase sm:inline">
+              <span className="hidden text-[11px] font-black tracking-widest text-[#FF6B00] uppercase sm:inline">
                 ORANGE
               </span>
             </div>
@@ -368,12 +380,12 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             top: `${indicatorTopPct}%`,
           }}
         >
-          <div className="flex flex-col items-center gap-0.5 rounded-full border border-cyan-300/75 bg-[#0c1424]/85 px-2.5 py-1.5 shadow-[0_0_20px_rgba(0,229,255,0.45)] backdrop-blur-md">
+          <div className="cyber-cut-sm flex flex-col items-center gap-0.5 border border-[#FCEE0A] bg-[#07070D]/90 px-2.5 py-1.5 shadow-[0_0_22px_rgba(252,238,10,0.45)] backdrop-blur-md">
             <Navigation
-              className="h-5 w-5 fill-cyan-300 text-cyan-200"
+              className="h-5 w-5 fill-[#FCEE0A] text-[#FCEE0A]"
               style={{ transform: `rotate(${indicatorAngleDeg}deg)` }}
             />
-            <span className="font-mono text-[10px] font-black text-white">
+            <span className="font-mono text-[10px] font-black text-[#00F0FF]">
               {hud.ballIndicator.distance}m
             </span>
           </div>
@@ -384,13 +396,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {(reconnecting || hostMigratedNotice) && (
         <div className="fixed top-[4.6rem] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 sm:top-16">
           {reconnecting && (
-            <div className="flex items-center gap-2 rounded-full border border-amber-400/70 bg-[#1a1207]/90 px-4 py-1.5 text-xs font-bold tracking-wider text-amber-200 shadow-lg backdrop-blur-md">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+            <div className="cyber-cut-sm flex items-center gap-2 border border-[#FCEE0A] bg-[#07070D]/92 px-4 py-1.5 text-xs font-black tracking-wider text-[#FCEE0A] uppercase shadow-lg backdrop-blur-md">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FCEE0A]" />
               Reconnecting to room…
             </div>
           )}
           {hostMigratedNotice && (
-            <div className="rounded-full border border-cyan-400/60 bg-[#0d1828]/88 px-4 py-1 text-xs font-bold text-cyan-100 shadow-lg backdrop-blur-md">
+            <div className="cyber-cut-sm border border-[#00F0FF]/70 bg-[#07070D]/92 px-4 py-1 text-xs font-black text-[#00F0FF] shadow-lg backdrop-blur-md">
               {hostMigratedNotice}
             </div>
           )}
@@ -400,8 +412,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {/* Top-Center Shrink Warning Banner (SKYCRASH) */}
       {!isSkyball && hud.shrinkWarningText && hud.phase === 'playing' && (
         <div className="fixed top-[4.25rem] left-1/2 -translate-x-1/2 sm:top-6">
-          <div className="flex animate-pulse items-center gap-2 rounded-full border border-amber-400/80 bg-[#1a0b0f]/88 px-3.5 py-1 text-[11px] font-extrabold whitespace-nowrap tracking-widest text-amber-200 uppercase shadow-[0_6px_24px_rgba(0,0,0,0.65)] backdrop-blur-md sm:px-4 sm:py-1.5 sm:text-xs">
-            <AlertTriangle className="h-3.5 w-3.5 text-amber-400 sm:h-4 sm:w-4" />
+          <div className="cyber-cut-sm flex animate-pulse items-center gap-2 border border-[#FF0055] bg-[#07070D]/92 px-3.5 py-1 text-[11px] font-black whitespace-nowrap tracking-widest text-[#FCEE0A] uppercase shadow-[0_0_26px_rgba(255,0,85,0.45)] backdrop-blur-md sm:px-4 sm:py-1.5 sm:text-xs">
+            <AlertTriangle className="h-3.5 w-3.5 text-[#FF0055] sm:h-4 sm:w-4" />
             {hud.shrinkWarningText}
           </div>
         </div>
@@ -414,23 +426,23 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           className="animate-countdown-pop fixed top-[5.8rem] left-1/2 z-30 -translate-x-1/2 sm:top-[5.2rem]"
         >
           <div
-            className="flex flex-col items-center rounded-2xl border bg-[#0d1220]/86 px-5 py-2 text-center shadow-[0_12px_36px_rgba(0,0,0,0.6)] backdrop-blur-xl"
+            className="cyber-cut flex flex-col items-center border bg-[#07070D]/92 px-5 py-2 text-center shadow-[0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-xl"
             style={{
-              borderColor: `${hud.actionCallout.color}99`,
-              boxShadow: `0 0 28px ${hud.actionCallout.color}40`,
+              borderColor: `${hud.actionCallout.color}cc`,
+              boxShadow: `0 0 32px ${hud.actionCallout.color}55`,
             }}
           >
             <div
-              className="font-display text-lg font-black tracking-widest uppercase sm:text-2xl"
+              className="font-display cyber-glitch-subtle text-lg font-black tracking-widest uppercase sm:text-2xl"
               style={{
                 color: hud.actionCallout.color,
-                textShadow: `0 0 20px ${hud.actionCallout.color}aa`,
+                textShadow: `0 0 22px ${hud.actionCallout.color}cc`,
               }}
             >
               {hud.actionCallout.title}
             </div>
             {hud.actionCallout.subtitle && (
-              <div className="text-[11px] font-semibold text-white/80">
+              <div className="text-[11px] font-bold text-white/85">
                 {hud.actionCallout.subtitle}
               </div>
             )}
@@ -442,31 +454,32 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {isSkyball && hud.goalBanner && (
         <div className="fixed inset-0 z-30 flex items-center justify-center px-4">
           <div
-            className="animate-countdown-pop flex flex-col items-center rounded-3xl border bg-[#0d1220]/86 px-8 py-5 text-center shadow-[0_20px_60px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+            className="cyber-cut-lg animate-countdown-pop relative flex flex-col items-center border bg-[#07070D]/92 px-8 py-5 text-center shadow-[0_20px_60px_rgba(0,0,0,0.8)] backdrop-blur-xl"
             style={{
-              borderColor: `${hud.goalBanner.scorerColor}99`,
-              boxShadow: `0 0 48px ${hud.goalBanner.scorerColor}55`,
+              borderColor: `${hud.goalBanner.scorerColor}cc`,
+              boxShadow: `0 0 54px ${hud.goalBanner.scorerColor}66`,
             }}
           >
+            <div className="animate-rgb-bar absolute inset-x-0 top-0 h-[3px]" />
             {hud.goalBanner.callout && (
-              <div className="mb-1 rounded-full border border-amber-300/70 bg-amber-400/20 px-3 py-0.5 text-[11px] font-black tracking-[0.22em] text-amber-200 uppercase">
+              <div className="cyber-cut-sm mb-1 border border-[#FCEE0A]/80 bg-[#FCEE0A]/18 px-3 py-0.5 text-[11px] font-black tracking-[0.22em] text-[#FCEE0A] uppercase">
                 {hud.goalBanner.callout}
               </div>
             )}
             <div
-              className="font-display text-5xl font-black tracking-widest sm:text-7xl"
+              className="font-display cyber-glitch-title text-5xl font-black tracking-widest sm:text-7xl"
               style={{
                 color: hud.goalBanner.scorerColor,
-                textShadow: `0 0 36px ${hud.goalBanner.scorerColor}cc`,
+                textShadow: `0 0 40px ${hud.goalBanner.scorerColor}dd`,
               }}
             >
               GOAL!
             </div>
-            <div className="mt-1 text-sm font-extrabold tracking-[0.22em] text-white uppercase sm:text-base">
+            <div className="mt-1 text-sm font-black tracking-[0.24em] text-[#FCEE0A] uppercase sm:text-base">
               {TEAM_COLORS[hud.goalBanner.scoringTeam].name} Scores
             </div>
-            <div className="mt-1 text-xs font-semibold text-white/75">
-              Scored by <span className="text-white">{hud.goalBanner.scorerName}</span>
+            <div className="mt-1 text-xs font-bold text-white/80">
+              SCORED BY <span className="text-[#00F0FF]">{hud.goalBanner.scorerName}</span>
             </div>
           </div>
         </div>
@@ -476,21 +489,21 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       <div className="flex items-end justify-between gap-4">
         {/* Bottom-Left Controls Hint */}
         <div
-          className={`hidden rounded-xl border border-white/10 bg-[#111622]/62 px-3 py-2 text-[11px] text-white/65 backdrop-blur-md ${
+          className={`cyber-cut-sm hidden border border-[#00F0FF]/28 bg-[#07070D]/80 px-3 py-2 text-[11px] text-white/70 backdrop-blur-md ${
             touch ? '' : 'md:block'
           }`}
         >
-          <span className="font-mono text-white">WASD</span> Steer &nbsp;·&nbsp;{' '}
-          <span className="font-mono text-cyan-200">SPACE</span>{' '}
-          {isSkyball ? 'Boost (2× Flip)' : 'Boost / Edge Save'} &nbsp;·&nbsp;{' '}
+          <span className="font-mono font-bold text-white">WASD</span> Steer &nbsp;//&nbsp;{' '}
+          <span className="font-mono font-bold text-[#00F0FF]">SPACE</span>{' '}
+          {isSkyball ? 'Boost (2× Flip)' : 'Boost / Edge Save'} &nbsp;//&nbsp;{' '}
           {isSkyball ? (
             <>
-              <span className="font-mono text-amber-200">C</span> Ball-Cam &nbsp;·&nbsp;{' '}
-              <span className="font-mono text-amber-200">Q/SHIFT</span> Flip/Orb
+              <span className="font-mono font-bold text-[#FCEE0A]">C</span> Ball-Cam &nbsp;//&nbsp;{' '}
+              <span className="font-mono font-bold text-[#FF0055]">Q/SHIFT</span> Flip/Orb
             </>
           ) : (
             <>
-              <span className="font-mono text-amber-200">SHIFT / E</span> Power-Up
+              <span className="font-mono font-bold text-[#FF0055]">SHIFT / E</span> Power-Up
             </>
           )}
         </div>
@@ -509,26 +522,26 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   }
                 >
                   {hud.superBoostRemaining > 0 && (
-                    <div className="flex items-center gap-1.5 rounded-full border border-amber-300/60 bg-amber-400/25 px-3 py-1 text-xs font-bold text-amber-100 shadow-[0_0_16px_rgba(255,208,0,0.4)] backdrop-blur-md">
-                      <Flame className="h-3.5 w-3.5 text-amber-300" />
+                    <div className="cyber-cut-sm flex items-center gap-1.5 border border-[#FCEE0A] bg-[#FCEE0A]/20 px-3 py-1 text-xs font-black text-[#FCEE0A] shadow-[0_0_16px_rgba(252,238,10,0.45)] backdrop-blur-md">
+                      <Flame className="h-3.5 w-3.5" />
                       TURBO {hud.superBoostRemaining.toFixed(1)}s
                     </div>
                   )}
                   {hud.shieldRemaining > 0 && (
-                    <div className="flex items-center gap-1.5 rounded-full border border-emerald-300/60 bg-emerald-400/25 px-3 py-1 text-xs font-bold text-emerald-100 shadow-[0_0_16px_rgba(0,255,166,0.4)] backdrop-blur-md">
-                      <Shield className="h-3.5 w-3.5 text-emerald-300" />
+                    <div className="cyber-cut-sm flex items-center gap-1.5 border border-[#00FF9F] bg-[#00FF9F]/18 px-3 py-1 text-xs font-black text-[#00FF9F] shadow-[0_0_16px_rgba(0,255,159,0.4)] backdrop-blur-md">
+                      <Shield className="h-3.5 w-3.5" />
                       SHIELD {hud.shieldRemaining.toFixed(1)}s
                     </div>
                   )}
                   {hud.heavyArmorRemaining > 0 && (
-                    <div className="flex items-center gap-1.5 rounded-full border border-slate-300/60 bg-slate-300/20 px-3 py-1 text-xs font-bold text-slate-100 shadow-[0_0_16px_rgba(203,213,225,0.35)] backdrop-blur-md">
-                      <ShieldPlus className="h-3.5 w-3.5 text-slate-200" />
+                    <div className="cyber-cut-sm flex items-center gap-1.5 border border-slate-300/80 bg-slate-300/18 px-3 py-1 text-xs font-black text-slate-100 shadow-[0_0_16px_rgba(203,213,225,0.35)] backdrop-blur-md">
+                      <ShieldPlus className="h-3.5 w-3.5" />
                       ARMOR {hud.heavyArmorRemaining.toFixed(1)}s
                     </div>
                   )}
                   {hud.anchorRemaining > 0 && (
-                    <div className="flex items-center gap-1.5 rounded-full border border-fuchsia-300/60 bg-fuchsia-500/25 px-3 py-1 text-xs font-bold text-fuchsia-100 shadow-[0_0_16px_rgba(192,108,255,0.45)] backdrop-blur-md">
-                      <Magnet className="h-3.5 w-3.5 text-fuchsia-300" />
+                    <div className="cyber-cut-sm flex items-center gap-1.5 border border-[#9D00FF] bg-[#9D00FF]/25 px-3 py-1 text-xs font-black text-[#e9d5ff] shadow-[0_0_16px_rgba(157,0,255,0.5)] backdrop-blur-md">
+                      <Magnet className="h-3.5 w-3.5 text-[#c084fc]" />
                       ANCHOR {hud.anchorRemaining.toFixed(1)}s
                     </div>
                   )}
@@ -536,40 +549,42 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               )}
 
               <div
-                className={`w-full items-center gap-3 rounded-2xl border border-white/15 bg-[#111622]/78 p-3 shadow-[0_12px_36px_rgba(0,0,0,0.5)] backdrop-blur-xl ${
+                className={`cyber-cut relative w-full items-center gap-3 border border-[#00F0FF]/45 bg-[#07070D]/90 p-3 shadow-[0_0_28px_rgba(0,240,255,0.16),0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-xl ${
                   touch ? 'hidden' : 'flex'
                 }`}
               >
+                <div className="animate-rgb-bar absolute inset-x-0 top-0 h-[2px]" />
+
                 {/* Left Badge: Hull Stability + Smash KB % (SKYCRASH) OR Team Badge (SKYBALL) */}
                 {isSkyball ? (
                   <div
-                    className={`flex h-12 min-w-[88px] shrink-0 flex-col items-center justify-center rounded-xl border px-2.5 ${
+                    className={`cyber-cut-sm flex h-12 min-w-[88px] shrink-0 flex-col items-center justify-center border px-2.5 ${
                       hud.localTeam === 'orange'
-                        ? 'border-orange-400/60 bg-orange-500/20'
-                        : 'border-cyan-400/60 bg-cyan-500/20'
+                        ? 'border-[#FF6B00] bg-[#FF6B00]/18'
+                        : 'border-[#00F0FF] bg-[#00F0FF]/18'
                     }`}
                   >
                     <div
                       className={`font-display text-sm leading-none font-black tracking-wider uppercase ${
-                        hud.localTeam === 'orange' ? 'text-orange-200' : 'text-cyan-200'
+                        hud.localTeam === 'orange' ? 'text-[#FF6B00]' : 'text-[#00F0FF]'
                       }`}
                     >
                       {hud.localTeam === 'orange' ? 'ORANGE' : 'CYAN'}
                     </div>
-                    <div className="mt-1 text-[9px] font-bold tracking-widest text-white/60 uppercase">
-                      Your Team
+                    <div className="mt-1 text-[9px] font-black tracking-widest text-white/60 uppercase">
+                      SQUAD
                     </div>
                   </div>
                 ) : (
                   <div
-                    className={`flex h-12 min-w-[116px] shrink-0 flex-col justify-center rounded-xl border px-2.5 ${
+                    className={`cyber-cut-sm flex h-12 min-w-[120px] shrink-0 flex-col justify-center border px-2.5 ${
                       dangerDamage
-                        ? 'animate-pulse border-rose-400/70 bg-rose-500/20 shadow-[0_0_18px_rgba(255,51,85,0.4)]'
-                        : 'border-white/12 bg-white/5'
+                        ? 'animate-pulse border-[#FF0055] bg-[#FF0055]/20 shadow-[0_0_20px_rgba(255,0,85,0.48)]'
+                        : 'border-[#00F0FF]/35 bg-[#0D0E1A]'
                     }`}
                   >
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-[9px] font-bold tracking-wider text-white/60 uppercase">
+                      <span className="text-[9px] font-black tracking-wider text-white/65 uppercase">
                         STABILITY
                       </span>
                       <span
@@ -579,12 +594,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                         {hud.damage}% KB
                       </span>
                     </div>
-                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white/12">
+                    <div className="mt-1.5 h-2 w-full overflow-hidden bg-white/10">
                       <div
-                        className="h-full rounded-full transition-all duration-150"
+                        className="h-full transition-all duration-150"
                         style={{
                           width: `${hud.stability}%`,
                           backgroundColor: stabilityColor,
+                          boxShadow: `0 0 10px ${stabilityColor}`,
                         }}
                       />
                     </div>
@@ -593,17 +609,17 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
                 {/* Boost Stamina Bar */}
                 <div className="flex-1">
-                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold tracking-wider uppercase">
-                    <span className="inline-flex items-center gap-1 text-cyan-200">
-                      <Zap className="h-3.5 w-3.5 text-cyan-300" />
-                      Boost
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-black tracking-wider uppercase">
+                    <span className="inline-flex items-center gap-1 text-[#00F0FF]">
+                      <Zap className="h-3.5 w-3.5 text-[#FCEE0A]" />
+                      BOOST
                     </span>
                     <div className="flex items-center gap-2">
                       {!isSkyball ? (
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider ${
+                          className={`px-1.5 py-0.5 text-[9px] font-black tracking-wider ${
                             hud.recoveryReady
-                              ? 'bg-cyan-400/20 text-cyan-200'
+                              ? 'border border-[#00F0FF]/45 bg-[#00F0FF]/16 text-[#00F0FF]'
                               : 'bg-white/8 text-white/45'
                           }`}
                         >
@@ -615,9 +631,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                         </span>
                       ) : (
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider ${
+                          className={`px-1.5 py-0.5 text-[9px] font-black tracking-wider ${
                             hud.flipReady
-                              ? 'bg-amber-400/22 text-amber-200'
+                              ? 'border border-[#FCEE0A]/60 bg-[#FCEE0A]/16 text-[#FCEE0A]'
                               : 'bg-white/8 text-white/45'
                           }`}
                         >
@@ -628,17 +644,17 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                               : 'NEED 22%'}
                         </span>
                       )}
-                      <span className="font-mono text-white/75">{Math.round(hud.stamina)}%</span>
+                      <span className="font-mono font-black text-[#FCEE0A]">{Math.round(hud.stamina)}%</span>
                     </div>
                   </div>
-                  <div className="h-3 w-full overflow-hidden rounded-full bg-white/10 p-0.5">
+                  <div className="h-3 w-full overflow-hidden border border-[#00F0FF]/30 bg-[#0D0E1A] p-0.5">
                     <div
-                      className={`h-full rounded-full transition-all duration-75 ${
+                      className={`h-full transition-all duration-75 ${
                         hud.superBoostRemaining > 0
-                          ? 'bg-gradient-to-r from-amber-300 via-yellow-200 to-orange-400 shadow-[0_0_12px_#ffd000]'
+                          ? 'animate-rgb-bar shadow-[0_0_14px_#FCEE0A]'
                           : hud.boosting
-                            ? 'bg-gradient-to-r from-cyan-300 to-sky-400 shadow-[0_0_12px_#00f5ff]'
-                            : 'bg-gradient-to-r from-cyan-500 to-indigo-400'
+                            ? 'bg-gradient-to-r from-[#00F0FF] via-[#9D00FF] to-[#FF0055] shadow-[0_0_14px_#00F0FF]'
+                            : 'bg-gradient-to-r from-[#00F0FF] to-[#FCEE0A]'
                       }`}
                       style={{ width: `${Math.max(0, Math.min(100, hud.stamina))}%` }}
                     />
@@ -647,87 +663,97 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
                 {/* Power-Up Slot */}
                 <div
-                  className="flex h-12 w-36 shrink-0 items-center gap-2.5 rounded-xl border px-3 transition"
+                  className="cyber-cut-sm flex h-12 w-36 shrink-0 items-center gap-2.5 border px-3 transition"
                   style={{
-                    borderColor: heldMeta ? `${heldMeta.color}99` : 'rgba(255,255,255,0.12)',
-                    backgroundColor: heldMeta ? `${heldMeta.color}22` : 'rgba(255,255,255,0.04)',
-                    boxShadow: heldMeta ? `0 0 18px ${heldMeta.color}40` : 'none',
+                    borderColor: heldMeta ? `${heldMeta.color}cc` : 'rgba(0,240,255,0.25)',
+                    backgroundColor: heldMeta ? `${heldMeta.color}22` : '#0D0E1A',
+                    boxShadow: heldMeta ? `0 0 20px ${heldMeta.color}48` : 'none',
                   }}
                 >
                   {hud.heldPowerUp && heldMeta ? (
                     <>
                       <div
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                        style={{ backgroundColor: `${heldMeta.color}30`, color: heldMeta.color }}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center border"
+                        style={{
+                          borderColor: `${heldMeta.color}70`,
+                          backgroundColor: `${heldMeta.color}25`,
+                          color: heldMeta.color,
+                        }}
                       >
                         <PowerUpIcon type={hud.heldPowerUp} className="h-4 w-4" />
                       </div>
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-extrabold text-white">
+                        <div className="truncate text-xs font-black text-white uppercase">
                           {heldMeta.shortLabel}
                         </div>
-                        <div className="font-mono text-[10px] font-semibold text-white/75">
+                        <div className="font-mono text-[10px] font-bold text-[#FCEE0A]">
                           [SHIFT / E]
                         </div>
                       </div>
                     </>
                   ) : (
-                    <div className="w-full text-center text-[11px] font-medium text-white/40">
-                      {isSkyball ? 'SHIFT = Flip' : 'No Power-Up'}
+                    <div className="w-full text-center text-[10px] font-black tracking-wider text-white/40 uppercase">
+                      {isSkyball ? 'SHIFT = FLIP' : 'NO RELIC'}
                     </div>
                   )}
                 </div>
               </div>
             </>
           ) : (
-            /* Enhanced Spectator Banner (Eliminated OR Late Joiner!) */
+            /* Enhanced Cyberpunk Spectator Banner (Eliminated OR Late Joiner!) */
             <div
-              className={`pointer-events-auto flex w-full flex-wrap items-center justify-between gap-2.5 rounded-2xl border bg-[#111622]/85 px-4 py-3 backdrop-blur-xl ${
-                hud.isLateJoiner ? 'border-cyan-400/40' : 'border-rose-400/35'
+              className={`cyber-cut pointer-events-auto flex w-full flex-wrap items-center justify-between gap-2.5 border bg-[#07070D]/92 px-4 py-3 backdrop-blur-xl ${
+                hud.isLateJoiner ? 'border-[#00F0FF]/65' : 'border-[#FF0055]/65'
               }`}
             >
               <div className="flex items-center gap-2.5">
-                <Eye className="h-4 w-4 shrink-0 text-cyan-300" />
+                <Eye className="h-4 w-4 shrink-0 text-[#00F0FF]" />
                 <div>
                   <div
-                    className={`text-[11px] font-extrabold tracking-wider uppercase ${
-                      hud.isLateJoiner ? 'text-cyan-200' : 'text-rose-300'
+                    className={`text-[11px] font-black tracking-widest uppercase ${
+                      hud.isLateJoiner ? 'text-[#00F0FF]' : 'text-[#FF0055]'
                     }`}
                   >
                     {hud.isLateJoiner
-                      ? 'Match In Progress — Spectating (Joining Next Round)'
-                      : `Eliminated — Spectating (${hud.aliveCount} left)`}
+                      ? 'MATCH LIVE // SPECTATING (NEXT ROUND)'
+                      : `FLATLINED // SPECTATING (${hud.aliveCount} LEFT)`}
                   </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-white/80">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-white/85">
                     {hud.spectatingName ? (
                       <>
                         <span
-                          className="h-2.5 w-2.5 rounded-full"
-                          style={{
-                            backgroundColor: hud.spectatingColor ?? '#38bdf8',
-                            boxShadow: `0 0 8px ${hud.spectatingColor ?? '#38bdf8'}`,
-                          }}
+                          className={`h-2.5 w-2.5 rounded-full ${
+                            isRgbChroma(hud.spectatingColor) ? 'animate-rgb-chroma' : ''
+                          }`}
+                          style={
+                            isRgbChroma(hud.spectatingColor)
+                              ? undefined
+                              : {
+                                  background: getNeonSwatchBackground(hud.spectatingColor ?? '#00F0FF'),
+                                  boxShadow: `0 0 8px ${hud.spectatingColor ?? '#00F0FF'}`,
+                                }
+                          }
                         />
-                        <span className="font-bold text-white">{hud.spectatingName}</span>
+                        <span className="font-black text-white">{hud.spectatingName}</span>
                         {!isSkyball && (
                           <>
-                            <span className="rounded bg-emerald-500/18 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-200">
+                            <span className="border border-[#39FF14]/40 bg-[#39FF14]/14 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#39FF14]">
                               HULL {hud.spectatingStability}%
                             </span>
                             <span
-                              className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-extrabold"
+                              className="bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-black"
                               style={{ color: getDamageColor(hud.spectatingDamage) }}
                             >
                               {hud.spectatingDamage}% KB
                             </span>
-                            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                            <span className="border border-[#FCEE0A]/40 bg-[#FCEE0A]/14 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FCEE0A]">
                               {hud.spectatingKnockouts} KO
                             </span>
                           </>
                         )}
                       </>
                     ) : (
-                      <span className="font-semibold text-cyan-100">Overhead Stadium Overview</span>
+                      <span className="font-bold text-[#00F0FF]">OVERHEAD ARENA CAM</span>
                     )}
                   </div>
                 </div>
@@ -737,7 +763,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   type="button"
                   onClick={onSpectatorPrev}
                   title="Previous Pilot"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-400/35 bg-cyan-500/18 text-cyan-100 transition hover:bg-cyan-500/30 active:scale-95"
+                  className="cyber-cut-sm flex h-9 w-9 items-center justify-center border border-[#00F0FF]/55 bg-[#00F0FF]/16 text-[#00F0FF] transition hover:bg-[#00F0FF]/30 active:scale-95"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
@@ -745,10 +771,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   type="button"
                   onClick={onSpectatorOverview}
                   title="Overhead View"
-                  className={`flex h-9 items-center gap-1 rounded-lg border px-2.5 text-xs font-bold transition active:scale-95 ${
+                  className={`cyber-cut-sm flex h-9 items-center gap-1 border px-2.5 text-xs font-black uppercase transition active:scale-95 ${
                     hud.spectatingName === null
-                      ? 'border-amber-300/60 bg-amber-400/25 text-amber-100'
-                      : 'border-white/15 bg-white/8 text-white/75 hover:bg-white/15'
+                      ? 'border-[#FCEE0A] bg-[#FCEE0A]/20 text-[#FCEE0A]'
+                      : 'border-white/20 bg-[#0D0E1A] text-white/75 hover:border-[#00F0FF]'
                   }`}
                 >
                   <Globe className="h-3.5 w-3.5" />
@@ -758,7 +784,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   type="button"
                   onClick={onSpectatorNext}
                   title="Next Pilot (Tab)"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-400/35 bg-cyan-500/18 text-cyan-100 transition hover:bg-cyan-500/30 active:scale-95"
+                  className="cyber-cut-sm flex h-9 w-9 items-center justify-center border border-[#00F0FF]/55 bg-[#00F0FF]/16 text-[#00F0FF] transition hover:bg-[#00F0FF]/30 active:scale-95"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>

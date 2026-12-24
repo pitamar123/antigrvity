@@ -7,6 +7,7 @@ import {
   getMapTileSideTexture,
   getMapTileTexture,
   getMoltenCrackTexture,
+  getTileEmissiveGridTexture,
 } from './textures';
 
 export interface HexTile {
@@ -169,17 +170,22 @@ export class HexArena {
     this.topMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: getMapTileTexture(this.currentMap.tileTextureStyle),
+      emissive: new THREE.Color(this.currentMap.tileEmissiveColor),
+      emissiveMap: getTileEmissiveGridTexture(this.currentMap.tileTextureStyle),
+      emissiveIntensity: this.currentMap.tileEmissiveIntensity,
       roughness: this.currentMap.tileRoughness,
       metalness: this.currentMap.tileMetalness,
     });
     this.sideMat = new THREE.MeshStandardMaterial({
       color: this.currentMap.tileSideColor,
       map: getMapTileSideTexture(this.currentMap.tileTextureStyle),
-      roughness: 0.85,
-      metalness: 0.14,
+      roughness: 0.72,
+      metalness: 0.32,
     });
     this.rimMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
+      emissive: new THREE.Color(this.currentMap.rimEmissiveColor),
+      emissiveIntensity: this.currentMap.rimEmissiveIntensity,
       roughness: this.currentMap.rimRoughness,
       metalness: this.currentMap.rimMetalness,
     });
@@ -187,15 +193,17 @@ export class HexArena {
       color: 0xffffff,
       map: getMoltenCrackTexture(),
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.medallionMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: getCenterMedallionTexture(),
-      roughness: 0.54,
-      metalness: 0.24,
+      emissive: new THREE.Color(0xfcee0a),
+      emissiveIntensity: 0.22,
+      roughness: 0.42,
+      metalness: 0.44,
     });
 
     this.topInst = new THREE.InstancedMesh(this.topGeo, this.topMat, count);
@@ -224,13 +232,16 @@ export class HexArena {
   }
 
   /**
-   * Instantly re-themes all 169 instanced hex tiles to match the active map's textures,
-   * ring colors, surface PBR roughness/metalness, and warning fissure palette.
+   * Instantly re-themes all instanced hex tiles to match the active map's textures,
+   * emissive neon circuit grid, ring colors, surface PBR roughness/metalness, and warning fissure palette.
    */
   public applyMapTheme(mapDef: MapDefinition): void {
     this.currentMap = mapDef;
 
     this.topMat.map = getMapTileTexture(mapDef.tileTextureStyle);
+    this.topMat.emissive.setHex(mapDef.tileEmissiveColor);
+    this.topMat.emissiveMap = getTileEmissiveGridTexture(mapDef.tileTextureStyle);
+    this.topMat.emissiveIntensity = mapDef.tileEmissiveIntensity;
     this.topMat.roughness = mapDef.tileRoughness;
     this.topMat.metalness = mapDef.tileMetalness;
     this.topMat.needsUpdate = true;
@@ -241,17 +252,8 @@ export class HexArena {
 
     this.rimMat.roughness = mapDef.rimRoughness;
     this.rimMat.metalness = mapDef.rimMetalness;
-    // Slight emissive lift for Cyber Neon Grid borders so neon edges pop in midnight lighting
-    if (mapDef.id === 'cyber_neon') {
-      this.rimMat.emissive.setHex(0x281c52);
-      this.rimMat.emissiveIntensity = 0.7;
-    } else if (mapDef.id === 'volcanic_forge') {
-      this.rimMat.emissive.setHex(0x3a1408);
-      this.rimMat.emissiveIntensity = 0.45;
-    } else {
-      this.rimMat.emissive.setHex(0x000000);
-      this.rimMat.emissiveIntensity = 0;
-    }
+    this.rimMat.emissive.setHex(mapDef.rimEmissiveColor);
+    this.rimMat.emissiveIntensity = mapDef.rimEmissiveIntensity;
     this.rimMat.needsUpdate = true;
 
     this.warnStartCol.setHex(mapDef.warnStartColor);
@@ -382,6 +384,10 @@ export class HexArena {
   }
 
   public update(dt: number, nowEpochMs: number, elapsedSec: number): void {
+    // Subtle electric breathing pulse on the hex circuit grid (single uniform update = zero FPS overhead)
+    this.topMat.emissiveIntensity =
+      this.currentMap.tileEmissiveIntensity * (0.88 + 0.16 * Math.sin(elapsedSec * 2.2));
+
     let matrixDirty = false;
     let colorDirty = false;
 

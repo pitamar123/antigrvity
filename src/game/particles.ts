@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { resolveNeonHex } from './constants';
 
 interface Particle {
   active: boolean;
@@ -161,7 +162,11 @@ export class ParticleSystem {
     p.age = 0;
     p.maxAge = maxAge;
     p.size = size;
-    p.color.set(colorHex);
+    if (typeof colorHex === 'string') {
+      p.color.set(resolveNeonHex(colorHex, performance.now() * 0.001, Math.random() * 0.25));
+    } else {
+      p.color.set(colorHex);
+    }
   }
 
   public emitBoostTrail(
@@ -170,7 +175,8 @@ export class ParticleSystem {
     z: number,
     yaw: number,
     colorHex: string,
-    superBoost: boolean
+    superBoost: boolean,
+    rgbAccentHex?: string
   ): void {
     const bx = Math.sin(yaw);
     const bz = Math.cos(yaw);
@@ -180,6 +186,13 @@ export class ParticleSystem {
     const count = superBoost ? 3 : 2;
     for (let i = 0; i < count; i++) {
       const side = (i % 2 === 0 ? -0.36 : 0.36) + (Math.random() - 0.5) * 0.16;
+      const trailCol = superBoost
+        ? i === 0
+          ? '#FCEE0A'
+          : rgbAccentHex ?? '#00F0FF'
+        : i === 1 && rgbAccentHex
+          ? rgbAccentHex
+          : colorHex;
       this.spawnOne(
         x + bx * 1.2 + px * side,
         y + 0.12 + (Math.random() - 0.5) * 0.12,
@@ -187,8 +200,8 @@ export class ParticleSystem {
         bx * (5 + Math.random() * 4) + (Math.random() - 0.5) * 1.8,
         0.4 + Math.random() * 1.0,
         bz * (5 + Math.random() * 4) + (Math.random() - 0.5) * 1.8,
-        superBoost ? '#ffc83d' : colorHex,
-        superBoost ? 1.4 : 0.95,
+        trailCol,
+        superBoost ? 1.45 : 1.0,
         0.26 + Math.random() * 0.14
       );
     }
@@ -213,7 +226,7 @@ export class ParticleSystem {
         Math.cos(theta) * speed,
         2.5 + Math.random() * 7.5,
         Math.sin(theta) * speed,
-        i % 3 === 0 ? '#ffdca0' : i % 2 === 0 ? colorA : colorB,
+        i % 3 === 0 ? '#FCEE0A' : i % 2 === 0 ? colorA : colorB,
         0.72 + Math.random() * 0.55,
         0.32 + Math.random() * 0.24
       );
@@ -231,7 +244,7 @@ export class ParticleSystem {
         Math.cos(theta) * speed,
         3.2 + Math.random() * 4.5,
         Math.sin(theta) * speed,
-        i % 2 === 0 ? colorHex : '#fff4d6',
+        i % 2 === 0 ? colorHex : '#FCEE0A',
         0.92,
         0.42 + Math.random() * 0.18
       );
@@ -249,14 +262,14 @@ export class ParticleSystem {
         Math.cos(theta) * speed,
         6 + Math.random() * 12,
         Math.sin(theta) * speed,
-        i % 2 === 0 ? colorHex : '#ffb35c',
+        i % 2 === 0 ? colorHex : '#FF0055',
         1.35 + Math.random() * 0.95,
         0.65 + Math.random() * 0.35
       );
     }
   }
 
-  public emitBallTrail(x: number, y: number, z: number, colorHex: string): void {
+  public emitBallTrail(x: number, y: number, z: number, colorHex: string, rgbAccentHex?: string): void {
     for (let i = 0; i < 2; i++) {
       this.spawnOne(
         x + (Math.random() - 0.5) * 1.1,
@@ -265,8 +278,8 @@ export class ParticleSystem {
         (Math.random() - 0.5) * 2.5,
         0.6 + Math.random() * 1.8,
         (Math.random() - 0.5) * 2.5,
-        i === 0 ? colorHex : '#ffffff',
-        1.05 + Math.random() * 0.45,
+        i === 0 ? colorHex : rgbAccentHex ?? '#FCEE0A',
+        1.1 + Math.random() * 0.48,
         0.28 + Math.random() * 0.16
       );
     }

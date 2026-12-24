@@ -12,6 +12,7 @@ let cachedContactShadow: THREE.CanvasTexture | null = null;
 let cachedGroundSigil: THREE.CanvasTexture | null = null;
 
 const cachedMapTiles = new Map<TileTextureStyle, THREE.CanvasTexture>();
+const cachedMapTileEmissive = new Map<TileTextureStyle, THREE.CanvasTexture>();
 const cachedMapTileSides = new Map<TileTextureStyle, THREE.CanvasTexture>();
 const cachedCraftHulls = new Map<CraftStyle, THREE.CanvasTexture>();
 
@@ -398,6 +399,101 @@ export function getMapTileTexture(style: TileTextureStyle): THREE.CanvasTexture 
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   cachedMapTiles.set(style, tex);
+  return tex;
+}
+
+/**
+ * Lightweight emissiveMap texture for hex arena tiles: draws glowing neon hex edge-lines,
+ * subtle circuit traces, and corner micro-nodes on pure black so only the neon grid glows
+ * and catches selective bloom with zero extra draw calls!
+ */
+export function getTileEmissiveGridTexture(style: TileTextureStyle): THREE.CanvasTexture {
+  const existing = cachedMapTileEmissive.get(style);
+  if (existing) return existing;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const cx = size / 2;
+  const cy = size / 2;
+
+  // Black base = non-emissive dark asphalt/obsidian
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle interior cyber micro-grid
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.lineWidth = 1.25;
+  const step = style === 'cyber_circuit' ? 24 : 32;
+  for (let i = step; i < size; i += step) {
+    ctx.beginPath();
+    ctx.moveTo(i, 22);
+    ctx.lineTo(i, size - 22);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(22, i);
+    ctx.lineTo(size - 22, i);
+    ctx.stroke();
+  }
+
+  // Crisp glowing outer hex perimeter border
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = 5.5;
+  drawHexPath(ctx, cx, cy, size * 0.435);
+  ctx.stroke();
+
+  // Inner concentric hex accent circuit ring
+  ctx.strokeStyle = style === 'cyber_circuit' ? 'rgba(255, 255, 255, 0.65)' : 'rgba(255, 255, 255, 0.42)';
+  ctx.lineWidth = 2.4;
+  drawHexPath(ctx, cx, cy, size * 0.28);
+  ctx.stroke();
+
+  // Radial circuit traces & luminous corner nodes
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 2.0;
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 - Math.PI / 6;
+    const x1 = cx + Math.cos(a) * size * 0.28;
+    const y1 = cy + Math.sin(a) * size * 0.28;
+    const x2 = cx + Math.cos(a) * size * 0.435;
+    const y2 = cy + Math.sin(a) * size * 0.435;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(x1, y1, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Extra style-specific emissive detail (cracked magma veins / cyber PCB / frost shards)
+  if (style === 'volcanic_obsidian') {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = 2.6;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.26;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 18, cy + Math.sin(a) * 18);
+      ctx.lineTo(cx + Math.cos(a + 0.16) * 66, cy + Math.sin(a + 0.16) * 66);
+      ctx.lineTo(cx + Math.cos(a - 0.08) * 102, cy + Math.sin(a - 0.08) * 102);
+      ctx.stroke();
+    }
+  } else if (style === 'cyber_circuit') {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.11, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  cachedMapTileEmissive.set(style, tex);
   return tex;
 }
 

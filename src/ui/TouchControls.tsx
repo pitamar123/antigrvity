@@ -135,7 +135,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
       >
         {!stick.active && (
           <div
-            className="absolute flex items-center justify-center rounded-full border-2 border-dashed border-white/25 bg-white/5 text-[10px] font-bold tracking-widest text-white/40 uppercase"
+            className="absolute flex items-center justify-center rounded-full border-2 border-dashed border-[#00F0FF]/45 bg-[#07070D]/50 text-[10px] font-black tracking-widest text-[#00F0FF]/70 uppercase"
             style={{
               width: STICK_RADIUS * 2 + 24,
               height: STICK_RADIUS * 2 + 24,
@@ -143,13 +143,13 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               bottom: 'max(1.5rem, env(safe-area-inset-bottom))',
             }}
           >
-            Steer
+            STEER
           </div>
         )}
         {stick.active && (
           <>
             <div
-              className="absolute rounded-full border-2 border-cyan-300/45 bg-cyan-300/10"
+              className="absolute rounded-full border-2 border-[#00F0FF]/70 bg-[#00F0FF]/10"
               style={{
                 width: STICK_RADIUS * 2 + 24,
                 height: STICK_RADIUS * 2 + 24,
@@ -158,7 +158,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               }}
             />
             <div
-              className="absolute rounded-full border border-white/70 bg-gradient-to-b from-cyan-200/90 to-cyan-400/70 shadow-[0_0_22px_rgba(0,245,255,0.55)]"
+              className="absolute rounded-full border-2 border-[#FCEE0A] bg-gradient-to-b from-[#00F0FF] to-[#9D00FF]/80 shadow-[0_0_24px_rgba(0,240,255,0.75)]"
               style={{
                 width: 56,
                 height: 56,
@@ -189,24 +189,24 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             else if (canFlipTap) onQuickFlip();
           }}
           onContextMenu={noContextMenu}
-          className="pointer-events-auto mb-16 flex h-[76px] w-[76px] flex-col items-center justify-center gap-0.5 rounded-full border-2 text-[10px] font-extrabold tracking-wider uppercase backdrop-blur-md transition active:scale-90"
+          className="pointer-events-auto mb-16 flex h-[76px] w-[76px] flex-col items-center justify-center gap-0.5 rounded-full border-2 text-[10px] font-black tracking-wider uppercase backdrop-blur-md transition active:scale-90"
           style={{
             touchAction: 'none',
             borderColor: heldMeta
               ? heldMeta.color
               : canFlipTap
-                ? '#fbbf24'
-                : 'rgba(255,255,255,0.18)',
+                ? '#FCEE0A'
+                : 'rgba(0,240,255,0.22)',
             backgroundColor: heldMeta
               ? `${heldMeta.color}33`
               : canFlipTap
-                ? 'rgba(251,191,36,0.22)'
-                : 'rgba(18,11,40,0.45)',
-            color: heldMeta ? heldMeta.color : canFlipTap ? '#fde68a' : 'rgba(255,255,255,0.35)',
+                ? 'rgba(252,238,10,0.22)'
+                : 'rgba(7,7,13,0.72)',
+            color: heldMeta ? heldMeta.color : canFlipTap ? '#FCEE0A' : 'rgba(255,255,255,0.35)',
             boxShadow: heldMeta
-              ? `0 0 24px ${heldMeta.color}66`
+              ? `0 0 24px ${heldMeta.color}77`
               : canFlipTap
-                ? '0 0 20px rgba(251,191,36,0.45)'
+                ? '0 0 22px rgba(252,238,10,0.5)'
                 : 'none',
           }}
         >
@@ -220,7 +220,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               {hud.flipReady ? 'FLIP!' : 'FLIP'}
             </span>
           ) : (
-            <span className="px-1 text-center leading-tight">No power</span>
+            <span className="px-1 text-center leading-tight">EMPTY</span>
           )}
         </button>
 
@@ -250,17 +250,17 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           className="pointer-events-auto relative flex h-[104px] w-[104px] items-center justify-center rounded-full transition active:scale-95"
           style={{
             touchAction: 'none',
-            background: `conic-gradient(${superBoost ? '#ffd000' : '#00f5ff'} ${stamina * 3.6}deg, rgba(255,255,255,0.12) 0deg)`,
-            boxShadow: boostHeld || hud.boosting ? '0 0 32px rgba(0,245,255,0.65)' : '0 0 16px rgba(0,245,255,0.25)',
+            background: `conic-gradient(${superBoost ? '#FCEE0A' : '#00F0FF'} ${stamina * 3.6}deg, rgba(255,0,85,0.22) 0deg)`,
+            boxShadow: boostHeld || hud.boosting ? '0 0 34px rgba(0,240,255,0.75)' : '0 0 18px rgba(0,240,255,0.35)',
           }}
         >
           <span
-            className={`flex h-[88px] w-[88px] flex-col items-center justify-center rounded-full border border-white/25 backdrop-blur-md ${
-              boostHeld ? 'bg-cyan-400/45' : 'bg-[#111622]/80'
+            className={`flex h-[88px] w-[88px] flex-col items-center justify-center rounded-full border border-[#00F0FF]/45 backdrop-blur-md ${
+              boostHeld ? 'bg-[#00F0FF]/35' : 'bg-[#07070D]/88'
             }`}
           >
-            <Zap className="h-7 w-7 text-cyan-200" />
-            <span className="text-[11px] font-extrabold tracking-widest text-white uppercase">Boost</span>
+            <Zap className="h-7 w-7 text-[#FCEE0A]" />
+            <span className="text-[11px] font-black tracking-widest text-white uppercase">Boost</span>
           </span>
         </button>
       </div>

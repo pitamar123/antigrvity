@@ -35,14 +35,15 @@ export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({
       {/* Map Intro Banner (shown at match start, hidden on quick post-goal kickoffs) */}
       {!isKickoff && (
         <div
-          className="mb-4 flex flex-col items-center rounded-2xl border bg-[#0e1320]/82 px-5 py-3 text-center shadow-[0_14px_44px_rgba(0,0,0,0.6)] backdrop-blur-xl sm:mb-6 sm:px-7 sm:py-3.5"
+          className="cyber-cut relative mb-4 flex flex-col items-center border bg-[#07070D]/90 px-6 py-3.5 text-center backdrop-blur-xl sm:mb-6 sm:px-8 sm:py-4"
           style={{
-            borderColor: `${mapBadgeColor}66`,
-            boxShadow: `0 0 32px ${mapBadgeColor}30, 0 14px 40px rgba(0,0,0,0.55)`,
+            borderColor: `${mapBadgeColor}99`,
+            boxShadow: `0 0 36px ${mapBadgeColor}38, 0 14px 42px rgba(0,0,0,0.72)`,
           }}
         >
+          <div className="animate-rgb-bar absolute inset-x-0 top-0 h-[3px]" />
           <div
-            className="inline-flex items-center gap-1.5 text-[10px] font-bold tracking-[0.26em] uppercase sm:text-[11px]"
+            className="inline-flex items-center gap-1.5 text-[10px] font-black tracking-[0.28em] uppercase sm:text-[11px]"
             style={{ color: mapBadgeColor }}
           >
             {gameMode === 'skyball' ? (
@@ -50,21 +51,23 @@ export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({
             ) : (
               <Compass className="h-3.5 w-3.5" />
             )}
-            {gameMode === 'skyball' ? 'SKYBALL ROCKET SOCCER' : 'SKYCRASH KNOCKOUT'} · {vehicleLabel}
+            {gameMode === 'skyball' ? 'SKYBALL // ROCKET SOCCER' : 'SKYCRASH // ARENA KNOCKOUT'} · {vehicleLabel}
           </div>
-          <div className="font-display mt-1 text-2xl font-black tracking-wide text-white uppercase sm:text-4xl">
+          <div className="font-display cyber-glitch-subtle mt-1 text-2xl font-black tracking-wider text-[#FCEE0A] uppercase sm:text-4xl">
             {mapName}
           </div>
-          <div className="mt-0.5 text-xs font-medium text-white/70 sm:text-sm">{mapSubtitle}</div>
+          <div className="mt-0.5 text-xs font-semibold tracking-wide text-[#00F0FF]/85 sm:text-sm">
+            {mapSubtitle}
+          </div>
           {gameMode === 'skycrash' && arenaTierLabel && startingArenaRings && (
-            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3 py-0.5 text-[10px] font-extrabold tracking-widest text-amber-200 uppercase">
+            <div className="cyber-cut-sm mt-2 inline-flex items-center gap-1.5 border border-[#FCEE0A]/45 bg-[#FCEE0A]/12 px-3 py-0.5 text-[10px] font-black tracking-widest text-[#FCEE0A] uppercase">
               <span>{arenaTierLabel}</span>
-              <span className="text-white/35">·</span>
-              <span>{startingArenaRings} Rings</span>
+              <span className="text-[#00F0FF]/55">//</span>
+              <span>{startingArenaRings} RINGS</span>
               {totalCount ? (
                 <>
-                  <span className="text-white/35">·</span>
-                  <span>{totalCount} Pilots</span>
+                  <span className="text-[#00F0FF]/55">//</span>
+                  <span>{totalCount} PILOTS</span>
                 </>
               ) : null}
             </div>
@@ -75,22 +78,22 @@ export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({
       {/* Big 3-2-1-GO Pop */}
       <div key={label} className="animate-countdown-pop flex flex-col items-center text-center">
         <div
-          className={`font-display font-black tracking-wider drop-shadow-[0_10px_40px_rgba(0,0,0,0.65)] ${
+          className={`font-display cyber-glitch-title font-black tracking-wider ${
             isGo
-              ? 'bg-gradient-to-r from-amber-300 via-white to-cyan-300 bg-clip-text text-6xl text-transparent sm:text-8xl'
-              : 'text-8xl text-white sm:text-9xl'
+              ? 'bg-gradient-to-r from-[#FCEE0A] via-[#00F0FF] to-[#FF0055] bg-clip-text text-6xl text-transparent sm:text-8xl'
+              : 'text-8xl text-[#FCEE0A] sm:text-9xl'
           }`}
           style={{
             textShadow: isGo
-              ? '0 0 42px rgba(0,245,255,0.65)'
-              : `0 0 36px ${mapBadgeColor}bf`,
+              ? '0 0 48px rgba(0,240,255,0.75)'
+              : `0 0 42px ${mapBadgeColor}cc`,
           }}
         >
           {label}
         </div>
         {!isGo && (
-          <div className="mt-2 rounded-full border border-white/15 bg-[#120b28]/70 px-4 py-1 text-xs font-semibold tracking-[0.25em] text-cyan-200 uppercase backdrop-blur-md">
-            {isKickoff ? 'Kickoff Reset' : 'Engines Ready'}
+          <div className="cyber-cut-sm mt-2 border border-[#00F0FF]/50 bg-[#07070D]/85 px-4 py-1 text-xs font-black tracking-[0.28em] text-[#00F0FF] uppercase backdrop-blur-md">
+            {isKickoff ? 'KICKOFF // ENGAGE' : 'NEURAL LINK // READY'}
           </div>
         )}
       </div>

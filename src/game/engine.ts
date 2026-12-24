@@ -37,6 +37,7 @@ import {
   ARENA_EVENT_DURATION_MS,
   ARENA_RINGS,
   BOT_ROSTER,
+  computeSkyballPowerUpScaling,
   computeSkycrashScaling,
   COUNTDOWN_SECONDS,
   CRAFT_HOVER_HEIGHT,
@@ -46,6 +47,7 @@ import {
   POWERUP_META,
   POWERUP_PICKUP_RADIUS,
   REPAIR_DAMAGE_REDUCTION,
+  sampleRgbChromaHex,
   SHIELD_DURATION_MS,
   SHOCKWAVE_DAMAGE,
   SHOCKWAVE_FORCE,
@@ -54,8 +56,6 @@ import {
   SKYBALL_HALF_L,
   SKYBALL_KICKOFF_SECONDS,
   SKYBALL_MATCH_DURATION_MS,
-  SKYBALL_MAX_POWERUPS,
-  SKYBALL_POWERUP_INTERVAL_MS,
   SUPER_BOOST_DURATION_MS,
   TEAM_COLORS,
 } from './constants';
@@ -322,7 +322,7 @@ export class SkycrashEngine {
     });
 
     // Lobby preview craft hovering at center (scaled slightly for showcase detail)
-    this.previewRig = new HoverCraftRig('Pilot', '#14b8d4', false, false, lobbyMap.craftStyle);
+    this.previewRig = new HoverCraftRig('Pilot', '#FCEE0A', false, false, lobbyMap.craftStyle);
     this.previewRig.root.position.set(0, CRAFT_HOVER_HEIGHT + 0.45, 0);
     this.previewRig.root.scale.setScalar(1.32);
     this.scene.add(this.previewRig.root);
@@ -391,7 +391,7 @@ export class SkycrashEngine {
     this.ballVisual.setVisible(showSkyball);
   }
 
-  /** Quality tiers: high = full effects (DPR capped 1.5), medium = cheaper pixels/shadows, low = direct render (no bloom/shadows). */
+  /** Quality tiers: high = full selective bloom (DPR capped 1.5), medium = light bloom + cheaper pixels/shadows, low = direct render (no bloom/shadows). */
   private applyQuality(tier: QualityTier): void {
     this.quality = tier;
     const dpr = window.devicePixelRatio || 1;
@@ -399,6 +399,17 @@ export class SkycrashEngine {
     const ratio = Math.min(dpr, cap);
     this.renderer.setPixelRatio(ratio);
     this.composer.setPixelRatio(ratio);
+
+    // Selective neon bloom tuned cleanly per tier (low bypasses EffectComposer completely)
+    if (tier === 'high') {
+      this.bloomPass.strength = 0.46;
+      this.bloomPass.radius = 0.5;
+      this.bloomPass.threshold = 0.8;
+    } else if (tier === 'medium') {
+      this.bloomPass.strength = 0.34;
+      this.bloomPass.radius = 0.44;
+      this.bloomPass.threshold = 0.84;
+    }
 
     this.skybox.setShadowQuality(tier === 'high' ? 1024 : tier === 'medium' ? 512 : 0);
     this.arena.setUndersideVisible(tier === 'high');
@@ -1917,10 +1928,14 @@ export class SkycrashEngine {
 
     if (type === 'mega_drop') {
       spots.push({ x: 0, z: 0 });
+      const megaCount = Math.max(
+        2,
+        Math.min(6, Math.round(1 + this.skycrashScaling.participantCount * 0.5))
+      );
       const centerTiles = intact
         .filter((t) => t.ring <= 3 && !this.activeOrbs.some((o) => o.tileKey === t.key))
         .sort(() => Math.random() - 0.5)
-        .slice(0, 3);
+        .slice(0, megaCount);
       for (const tile of centerTiles) {
         const orbType = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
         bonusOrbs.push({
@@ -2021,12 +2036,23 @@ export class SkycrashEngine {
       this.syncOrbVisuals(validSoloOrbs);
     }
 
-    // Spawn power-ups on intact tiles (dynamic rate & cap!)
+    // Spawn power-ups on intact tiles — scales rate, active cap & multi-orb bursts with player count!
     if (nowEpoch >= this.nextPowerUpAtEpoch && this.activeOrbs.length < sc.maxActivePowerUps) {
       this.nextPowerUpAtEpoch = nowEpoch + sc.powerUpIntervalMs;
-      const orb = this.createRandomPowerUpOrb(nowEpoch);
-      if (orb) {
-        this.syncOrbVisuals([...this.activeOrbs, orb]);
+      const lowRatio = this.activeOrbs.length < Math.ceil(sc.maxActivePowerUps * 0.55);
+      const burstTarget =
+        sc.participantCount >= 9 && lowRatio
+          ? 3
+          : sc.participantCount >= 5 && lowRatio
+            ? 2
+            : 1;
+      const spawned = this.createRandomPowerUpOrbs(
+        nowEpoch,
+        Math.min(burstTarget, sc.maxActivePowerUps - this.activeOrbs.length),
+        this.activeOrbs
+      );
+      if (spawned.length > 0) {
+        this.syncOrbVisuals([...this.activeOrbs, ...spawned]);
       }
     }
   }
@@ -2114,14 +2140,25 @@ export class SkycrashEngine {
       dirty = true;
     }
 
-    // Spawn power-ups (dynamic rate & cap!)
+    // Spawn power-ups — scales rate, active cap & multi-orb bursts with player count!
     if (nowEpoch >= this.nextPowerUpAtEpoch && nextState.powerUps.length < sc.maxActivePowerUps) {
       this.nextPowerUpAtEpoch = nowEpoch + sc.powerUpIntervalMs;
-      const orb = this.createRandomPowerUpOrb(nowEpoch);
-      if (orb) {
+      const lowRatio = nextState.powerUps.length < Math.ceil(sc.maxActivePowerUps * 0.55);
+      const burstTarget =
+        sc.participantCount >= 9 && lowRatio
+          ? 3
+          : sc.participantCount >= 5 && lowRatio
+            ? 2
+            : 1;
+      const spawned = this.createRandomPowerUpOrbs(
+        nowEpoch,
+        Math.min(burstTarget, sc.maxActivePowerUps - nextState.powerUps.length),
+        nextState.powerUps
+      );
+      if (spawned.length > 0) {
         nextState = {
           ...nextState,
-          powerUps: [...nextState.powerUps, orb],
+          powerUps: [...nextState.powerUps, ...spawned],
         };
         dirty = true;
       }
@@ -2140,22 +2177,31 @@ export class SkycrashEngine {
     return 'Sudden Death!';
   }
 
-  private createRandomPowerUpOrb(nowEpoch: number): PowerUpOrb | null {
-    const intact = this.arena.getIntactTiles().filter((t) => {
-      return !this.activeOrbs.some((o) => o.tileKey === t.key);
-    });
-    if (intact.length === 0) return null;
-
-    const tile = intact[Math.floor(Math.random() * intact.length)];
-    const type = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
-    return {
-      id: `orb-${nowEpoch}-${Math.random().toString(36).slice(2, 6)}`,
-      type,
-      tileKey: tile.key,
-      x: tile.x,
-      z: tile.z,
-      spawnedAt: nowEpoch,
-    };
+  private createRandomPowerUpOrbs(
+    nowEpoch: number,
+    count: number,
+    existingOrbs: PowerUpOrb[]
+  ): PowerUpOrb[] {
+    if (count <= 0) return [];
+    const occupied = new Set(existingOrbs.map((o) => o.tileKey));
+    const intact = this.arena
+      .getIntactTiles()
+      .filter((t) => !occupied.has(t.key))
+      .sort(() => Math.random() - 0.5);
+    const out: PowerUpOrb[] = [];
+    for (let i = 0; i < Math.min(count, intact.length); i++) {
+      const tile = intact[i];
+      const type = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
+      out.push({
+        id: `orb-${nowEpoch}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        type,
+        tileKey: tile.key,
+        x: tile.x,
+        z: tile.z,
+        spawnedAt: nowEpoch,
+      });
+    }
+    return out;
   }
 
   private publishHostState(next: SharedMatchState): void {
@@ -2617,29 +2663,40 @@ export class SkycrashEngine {
       }
     }
 
-    // Spawn stadium power-ups on midfield pads
+    // Spawn stadium power-ups on pads — scales cap, cadence & bursts by total player count!
+    const sbPower = computeSkyballPowerUpScaling(this.crafts.size);
     if (
       !celebratingGoal &&
       nowEpoch >= this.nextPowerUpAtEpoch &&
-      this.activeOrbs.length < SKYBALL_MAX_POWERUPS
+      this.activeOrbs.length < sbPower.maxActivePowerUps
     ) {
-      this.nextPowerUpAtEpoch = nowEpoch + SKYBALL_POWERUP_INTERVAL_MS;
+      this.nextPowerUpAtEpoch = nowEpoch + sbPower.powerUpIntervalMs;
       const pads = this.stadium
         .getPowerUpPadPositions()
-        .filter((pad) => !this.activeOrbs.some((o) => o.tileKey === pad.key));
-      if (pads.length > 0) {
-        const pad = pads[Math.floor(Math.random() * pads.length)];
-        const type =
-          SKYBALL_POWERUP_TYPES[Math.floor(Math.random() * SKYBALL_POWERUP_TYPES.length)];
-        const orb: PowerUpOrb = {
-          id: `sb-orb-${nowEpoch}-${Math.random().toString(36).slice(2, 6)}`,
-          type,
-          tileKey: pad.key,
-          x: pad.x,
-          z: pad.z,
-          spawnedAt: nowEpoch,
-        };
-        const nextOrbs = [...this.activeOrbs, orb];
+        .filter((pad) => !this.activeOrbs.some((o) => o.tileKey === pad.key))
+        .sort(() => Math.random() - 0.5);
+      const lowRatio = this.activeOrbs.length < Math.ceil(sbPower.maxActivePowerUps * 0.5);
+      const spawnCount = Math.min(
+        lowRatio ? sbPower.spawnBurst : 1,
+        sbPower.maxActivePowerUps - this.activeOrbs.length,
+        pads.length
+      );
+      if (spawnCount > 0) {
+        const added: PowerUpOrb[] = [];
+        for (let i = 0; i < spawnCount; i++) {
+          const pad = pads[i];
+          const type =
+            SKYBALL_POWERUP_TYPES[Math.floor(Math.random() * SKYBALL_POWERUP_TYPES.length)];
+          added.push({
+            id: `sb-orb-${nowEpoch}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+            type,
+            tileKey: pad.key,
+            x: pad.x,
+            z: pad.z,
+            spawnedAt: nowEpoch,
+          });
+        }
+        const nextOrbs = [...this.activeOrbs, ...added];
         this.syncOrbVisuals(nextOrbs);
         if (this.mode === 'multiplayer' && this.sharedMatchState) {
           this.publishHostState({ ...this.sharedMatchState, powerUps: nextOrbs });
@@ -2846,13 +2903,14 @@ export class SkycrashEngine {
       this.ballVisual.update(this.ball, dt, this.elapsedSec);
       const ballSpeed = Math.hypot(this.ball.vx, this.ball.vy, this.ball.vz);
       if (ballSpeed > 15 && Math.random() < 0.72) {
+        const rgbTrail = sampleRgbChromaHex(this.elapsedSec, 0.25);
         const trailColor =
           this.ball.lastTouchTeam === 'cyan'
             ? TEAM_COLORS.cyan.hex
             : this.ball.lastTouchTeam === 'orange'
               ? TEAM_COLORS.orange.hex
-              : '#e2f4ff';
-        this.particles.emitBallTrail(this.ball.x, this.ball.y, this.ball.z, trailColor);
+              : sampleRgbChromaHex(this.elapsedSec, 0);
+        this.particles.emitBallTrail(this.ball.x, this.ball.y, this.ball.z, trailColor, rgbTrail);
       }
     } else {
       this.arena.update(dt, nowEpoch, this.elapsedSec);
@@ -2897,7 +2955,7 @@ export class SkycrashEngine {
       return;
     }
 
-    // Update craft 3D rigs & thruster particle trails
+    // Update craft 3D rigs & RGB thruster particle trails
     for (const [id, craft] of this.crafts.entries()) {
       const rig = this.rigs.get(id);
       if (!rig) continue;
@@ -2929,8 +2987,9 @@ export class SkycrashEngine {
           craft.y,
           craft.z,
           craft.yaw,
-          rig.colorHex,
-          superBoost
+          rig.getLiveColorHex(this.elapsedSec),
+          superBoost,
+          sampleRgbChromaHex(this.elapsedSec, 0.35)
         );
       }
     }

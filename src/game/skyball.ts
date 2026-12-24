@@ -70,49 +70,42 @@ function createEnergyBallTexture(): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#dce7f5';
+  // Dark obsidian cyber-core shell with searing glowing neon hex seams
+  ctx.fillStyle = '#0d101f';
   ctx.fillRect(0, 0, 512, 256);
 
-  ctx.fillStyle = '#1b2436';
   const cols = 8;
   const rows = 4;
   const cw = 512 / cols;
   const ch = 256 / rows;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      if ((r + c) % 2 === 0) {
-        ctx.beginPath();
-        const cx = (c + 0.5) * cw;
-        const cy = (r + 0.5) * ch;
-        const rad = Math.min(cw, ch) * 0.36;
-        for (let i = 0; i < 6; i++) {
-          const a = (i * Math.PI) / 3;
-          const px = cx + Math.cos(a) * rad;
-          const py = cy + Math.sin(a) * rad;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.fill();
+      const cx = (c + 0.5) * cw;
+      const cy = (r + 0.5) * ch;
+      const rad = Math.min(cw, ch) * 0.42;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const px = cx + Math.cos(a) * rad;
+        const py = cy + Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
       }
+      ctx.closePath();
+      ctx.fillStyle = (r + c) % 2 === 0 ? '#181e36' : '#080912';
+      ctx.fill();
+      ctx.strokeStyle = (r + c) % 2 === 0 ? '#00F0FF' : '#FCEE0A';
+      ctx.lineWidth = 3;
+      ctx.stroke();
     }
   }
 
-  ctx.strokeStyle = '#6cf0ff';
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#FF0055';
+  ctx.lineWidth = 5;
   ctx.beginPath();
   ctx.moveTo(0, 128);
   ctx.lineTo(512, 128);
   ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-  ctx.lineWidth = 2;
-  for (let x = 0; x <= 512; x += 64) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, 256);
-    ctx.stroke();
-  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -122,8 +115,8 @@ function createEnergyBallTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Glowing 3D Energy Soccer Ball visual with spin, team-tinted halo ring,
- * altitude-aware ground shadow, and ground target indicator for easy aerial reads.
+ * Glowing 3D Cyberpunk RGB Energy Soccer Ball visual with spin, dual pulsing RGB/team
+ * energy rings, altitude-aware ground shadow, and ground target beacon.
  */
 export class SkyballVisual {
   public readonly group = new THREE.Group();
@@ -135,9 +128,12 @@ export class SkyballVisual {
 
   private ballTex: THREE.CanvasTexture;
   private shellMat: THREE.MeshStandardMaterial;
-  private ringMat: THREE.MeshBasicMaterial;
+  private ringMatA: THREE.MeshBasicMaterial;
+  private ringMatB: THREE.MeshBasicMaterial;
   private beaconMat: THREE.MeshBasicMaterial;
   private shadowMat: THREE.MeshBasicMaterial;
+  private rgbScratch = new THREE.Color();
+  private rgbScratchB = new THREE.Color();
   private geos: THREE.BufferGeometry[] = [];
   private mats: THREE.Material[] = [];
 
@@ -148,26 +144,33 @@ export class SkyballVisual {
     this.shellMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: this.ballTex,
-        emissive: new THREE.Color('#38e8ff'),
-        emissiveIntensity: 0.45,
-        roughness: 0.22,
-        metalness: 0.55,
+        emissive: new THREE.Color('#00F0FF'),
+        emissiveIntensity: 0.72,
+        roughness: 0.16,
+        metalness: 0.74,
       })
     );
     this.ballMesh = new THREE.Mesh(sphereGeo, this.shellMat);
     this.ballMesh.castShadow = true;
     this.group.add(this.ballMesh);
 
-    this.ringMat = this.trackMat(
+    this.ringMatA = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: '#ffffff',
+        color: '#00F0FF',
         transparent: true,
-        opacity: 0.82,
+        opacity: 0.92,
       })
     );
-    const ringGeo = this.trackGeo(new THREE.TorusGeometry(SKYBALL_BALL_RADIUS * 1.07, 0.095, 8, 36));
-    this.glowRingA = new THREE.Mesh(ringGeo, this.ringMat);
-    this.glowRingB = new THREE.Mesh(ringGeo, this.ringMat);
+    this.ringMatB = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#FCEE0A',
+        transparent: true,
+        opacity: 0.88,
+      })
+    );
+    const ringGeo = this.trackGeo(new THREE.TorusGeometry(SKYBALL_BALL_RADIUS * 1.09, 0.11, 8, 36));
+    this.glowRingA = new THREE.Mesh(ringGeo, this.ringMatA);
+    this.glowRingB = new THREE.Mesh(ringGeo, this.ringMatB);
     this.glowRingB.rotation.x = Math.PI / 2;
     this.group.add(this.glowRingA, this.glowRingB);
 
@@ -175,7 +178,7 @@ export class SkyballVisual {
       new THREE.MeshBasicMaterial({
         map: getContactShadowTexture(),
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.68,
         depthWrite: false,
       })
     );
@@ -188,15 +191,15 @@ export class SkyballVisual {
 
     this.beaconMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: '#ffffff',
+        color: '#FCEE0A',
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.72,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
     const beaconGeo = this.trackGeo(
-      new THREE.RingGeometry(SKYBALL_BALL_RADIUS * 0.82, SKYBALL_BALL_RADIUS * 1.06, 28)
+      new THREE.RingGeometry(SKYBALL_BALL_RADIUS * 0.8, SKYBALL_BALL_RADIUS * 1.1, 28)
     );
     beaconGeo.rotateX(-Math.PI / 2);
     this.groundBeacon = new THREE.Mesh(beaconGeo, this.beaconMat);
@@ -228,22 +231,37 @@ export class SkyballVisual {
     this.ballMesh.rotation.x += ball.spinX * dt;
     this.ballMesh.rotation.z += ball.spinZ * dt;
 
-    const tint =
-      ball.lastTouchTeam === 'cyan'
-        ? TEAM_COLORS.cyan.hex
-        : ball.lastTouchTeam === 'orange'
-          ? TEAM_COLORS.orange.hex
-          : '#e2f4ff';
-    this.ringMat.color.set(tint);
-    this.beaconMat.color.set(tint);
-    this.shellMat.emissive.set(tint);
+    // Animated pulsing RGB neon rings (neutral = full dual-phase RGB; team touch = high-voltage team neon + RGB secondary ring!)
+    const hA = (elapsedSec * 0.35) % 1;
+    const hB = (elapsedSec * 0.35 + 0.45) % 1;
+    this.rgbScratch.setHSL(hA, 1.0, 0.56);
+    this.rgbScratchB.setHSL(hB, 1.0, 0.56);
+
+    if (ball.lastTouchTeam === 'cyan') {
+      this.ringMatA.color.set(TEAM_COLORS.cyan.hex);
+      this.ringMatB.color.copy(this.rgbScratch);
+      this.beaconMat.color.set(TEAM_COLORS.cyan.hex);
+      this.shellMat.emissive.set(TEAM_COLORS.cyan.hex);
+    } else if (ball.lastTouchTeam === 'orange') {
+      this.ringMatA.color.set(TEAM_COLORS.orange.hex);
+      this.ringMatB.color.copy(this.rgbScratch);
+      this.beaconMat.color.set(TEAM_COLORS.orange.hex);
+      this.shellMat.emissive.set(TEAM_COLORS.orange.hex);
+    } else {
+      this.ringMatA.color.copy(this.rgbScratch);
+      this.ringMatB.color.copy(this.rgbScratchB);
+      this.beaconMat.color.copy(this.rgbScratch);
+      this.shellMat.emissive.copy(this.rgbScratch);
+    }
 
     const speed = Math.hypot(ball.vx, ball.vy, ball.vz);
-    this.shellMat.emissiveIntensity = 0.35 + Math.min(1.05, speed / 34);
+    const pulse = 0.86 + 0.18 * Math.sin(elapsedSec * 6.0);
+    this.shellMat.emissiveIntensity = (0.55 + Math.min(1.25, speed / 28)) * pulse;
 
-    this.glowRingA.rotation.y = elapsedSec * 2.1;
-    this.glowRingA.rotation.x = Math.sin(elapsedSec * 1.5) * 0.4;
-    this.glowRingB.rotation.z = -elapsedSec * 1.8;
+    this.glowRingA.rotation.y = elapsedSec * 2.6;
+    this.glowRingA.rotation.x = Math.sin(elapsedSec * 1.8) * 0.48;
+    this.glowRingB.rotation.z = -elapsedSec * 2.2;
+    this.glowRingB.rotation.y = elapsedSec * 1.1;
 
     const heightAboveFloor = Math.max(0, ball.y - SKYBALL_BALL_RADIUS);
     this.shadowMesh.position.y = 0.04 - ball.y;
@@ -251,11 +269,11 @@ export class SkyballVisual {
 
     const shadowScale = Math.max(0.4, 1.05 - heightAboveFloor * 0.035);
     this.shadowMesh.scale.setScalar(shadowScale);
-    this.shadowMat.opacity = Math.max(0.18, 0.68 - heightAboveFloor * 0.03);
+    this.shadowMat.opacity = Math.max(0.18, 0.7 - heightAboveFloor * 0.03);
 
     const beaconScale = 1 + Math.min(0.75, heightAboveFloor * 0.05);
     this.groundBeacon.scale.setScalar(beaconScale);
-    this.beaconMat.opacity = Math.min(0.85, 0.28 + heightAboveFloor * 0.055);
+    this.beaconMat.opacity = Math.min(0.92, 0.38 + heightAboveFloor * 0.055);
   }
 
   public dispose(): void {
