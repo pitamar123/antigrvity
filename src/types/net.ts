@@ -11,6 +11,7 @@ import type {
   ScoreRow,
   SkyballDurationMin,
   SkycrashMatchScaling,
+  SkykingZoneState,
   TeamId,
 } from './game';
 
@@ -44,7 +45,7 @@ export interface SharedMatchState {
   skycrashScaling?: SkycrashMatchScaling; // host-computed player-count scaling parameters
   powerUps: PowerUpOrb[];
   eliminatedIds: string[];
-  killCounts: Record<string, number>; // KOs in SKYCRASH, Goals in SKYBALL
+  killCounts: Record<string, number>; // KOs in SKYCRASH/SKYKING, Goals in SKYBALL
   saveCounts?: Record<string, number>; // Goal saves in SKYBALL
   totalWins: Record<string, number>;
   winnerId: string | null;
@@ -62,6 +63,13 @@ export interface SharedMatchState {
   skyballKickoffEndEpoch?: number;
   skyballGoalBanner?: GoalBannerInfo | null;
   boostPadRespawns?: Record<string, number>; // padId -> respawn epoch ms
+  // SKYKING (Neon Zone Control) authoritative match state
+  skykingZone?: SkykingZoneState | null;
+  skykingScores?: Record<string, number>;
+  skykingLeaderId?: string | null;
+  skykingClockMsRemaining?: number;
+  skykingClockAnchorEpoch?: number;
+  skykingRespawnAt?: Record<string, number>; // playerId -> respawn epoch ms
 }
 
 export interface PosePacket {
@@ -213,6 +221,7 @@ export type GameNetEvent =
       iy: number;
       iz: number;
       powerShot: boolean;
+      isPowerStrike?: boolean;
     }
   | {
       kind: 'goal_fx';
@@ -226,6 +235,11 @@ export type GameNetEvent =
       targetId: string; // hostId
       padId: string;
       playerId: string;
+    }
+  | {
+      kind: 'zone_shift_fx';
+      x: number;
+      z: number;
     }
   | {
       kind: 'clock_ping';
@@ -263,7 +277,7 @@ export interface RoomStatusSnapshot {
     isHost: boolean;
     team: TeamId;
   }>;
-  modeVotes: { skycrash: number; skyball: number };
+  modeVotes: { skycrash: number; skyball: number; skyking: number };
   localVote: GameMode | null;
   relaysConnected: number;
   relaysTotal: number;

@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
+  Crown,
   Eye,
   Flame,
   Gauge,
@@ -14,6 +15,7 @@ import {
   LogOut,
   Magnet,
   Navigation,
+  Settings,
   Shield,
   ShieldPlus,
   Sparkles,
@@ -52,6 +54,7 @@ interface HudOverlayProps {
   onToggleBallCam: () => void;
   onCycleQuality: () => void;
   onToggleFps: () => void;
+  onOpenSettings: () => void;
   onSpectatorPrev: () => void;
   onSpectatorNext: () => void;
   onSpectatorOverview: () => void;
@@ -97,12 +100,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onToggleBallCam,
   onCycleQuality,
   onToggleFps,
+  onOpenSettings,
   onSpectatorPrev,
   onSpectatorNext,
   onSpectatorOverview,
   onExitMatch,
 }) => {
   const isSkyball = hud.gameMode === 'skyball';
+  const isSkyking = hud.gameMode === 'skyking';
   const heldMeta = hud.heldPowerUp ? POWERUP_META[hud.heldPowerUp] : null;
   const dmgColor = getDamageColor(hud.damage);
   const stabilityColor =
@@ -116,18 +121,35 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     hud.heavyArmorRemaining > 0 ||
     hud.anchorRemaining > 0;
 
-  // Off-screen directional ball arrow screen-edge position
+  // Off-screen directional arrow screen-edge position (clamped safely inside HUD chrome)
   const indicatorAngleDeg = (hud.ballIndicator.angleRad * 180) / Math.PI + 90;
-  const indicatorLeftPct = 50 + Math.cos(hud.ballIndicator.angleRad) * 41;
-  const indicatorTopPct = 50 + Math.sin(hud.ballIndicator.angleRad) * 37;
+  const indicatorLeftPct = Math.max(
+    10,
+    Math.min(90, 50 + Math.cos(hud.ballIndicator.angleRad) * 40)
+  );
+  const indicatorTopPct = Math.max(
+    22,
+    Math.min(78, 50 + Math.sin(hud.ballIndicator.angleRad) * 34)
+  );
 
   return (
     <div className="safe-pad pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
       {/* Top Bar */}
       <div className="flex items-start justify-between gap-2 sm:gap-4">
-        {/* Top-Left: Alive Count / Ball-Cam Toggle / Map + Phase Badge / Mobile Damage % / Optional FPS */}
+        {/* Top-Left: Alive Count / SKYKING Score / Ball-Cam Toggle / Map + Phase Badge / Mobile Damage % / Optional FPS */}
         <div className="flex flex-wrap items-center gap-2">
-          {!isSkyball ? (
+          {isSkyking ? (
+            <div className="cyber-cut-sm flex items-center gap-2 border border-[#FF0055]/65 bg-[#07070D]/88 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
+              <Crown className="h-4 w-4 text-[#FCEE0A]" />
+              <div className="font-display text-sm font-black text-[#FCEE0A]">
+                {hud.skykingLocalPoints}
+                <span className="text-white/45"> / {hud.skykingTargetPoints}</span>
+              </div>
+              <span className="hidden text-[10px] font-black tracking-widest text-[#FF0055] uppercase sm:inline">
+                PTS
+              </span>
+            </div>
+          ) : !isSkyball ? (
             <div className="cyber-cut-sm flex items-center gap-2 border border-[#FCEE0A]/55 bg-[#07070D]/88 px-3 py-2 backdrop-blur-md sm:gap-2.5 sm:px-3.5">
               <Users className="h-4 w-4 text-[#00F0FF]" />
               <div className="font-display text-sm font-black text-[#FCEE0A]">
@@ -165,7 +187,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </div>
           )}
 
-          {/* Mobile Stability + Damage Pill (SKYCRASH only) */}
+          {/* Mobile Stability + Damage Pill (SKYCRASH / SKYKING) */}
           {!isSkyball && touch && hud.localAlive && (
             <div
               className={`cyber-cut-sm flex items-baseline gap-1.5 border bg-[#07070D]/90 px-3 py-1.5 backdrop-blur-md ${
@@ -189,7 +211,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           {/* Map & Phase Indicator */}
           <div
             className={`cyber-cut-sm hidden items-center gap-2 border border-[#00F0FF]/35 bg-[#07070D]/85 px-3 py-2 text-xs backdrop-blur-md ${
-              isSkyball ? '2xl:flex' : 'sm:flex'
+              isSkyball || isSkyking ? '2xl:flex' : 'sm:flex'
             }`}
           >
             <span
@@ -200,7 +222,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               }}
             />
             <span className="font-black tracking-wide text-white uppercase">{hud.mapName}</span>
-            {!isSkyball && (
+            {!isSkyball && !isSkyking && (
               <>
                 <span className="text-[#00F0FF]/45">//</span>
                 <span
@@ -217,7 +239,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
 
           {/* Active Tactical Arena Event Badge (SKYCRASH) */}
-          {!isSkyball && hud.activeArenaEventLabel && (
+          {!isSkyball && !isSkyking && hud.activeArenaEventLabel && (
             <div
               className="cyber-cut-sm flex items-center gap-1.5 border bg-[#07070D]/90 px-3 py-2 text-[11px] font-black tracking-wider uppercase backdrop-blur-md"
               style={{
@@ -240,7 +262,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           )}
         </div>
 
-        {/* Top-Right: Live Ping / Quality / FPS / Audio / Exit Controls + Kill Feed */}
+        {/* Top-Right: Live Ping / Quality / FPS / Settings / Audio / Exit Controls + Kill Feed */}
         <div className="flex flex-col items-end gap-2">
           <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
             {isMultiplayer && (
@@ -265,13 +287,21 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               type="button"
               onClick={onToggleFps}
               title={showFps ? 'Hide FPS Counter' : 'Show FPS Counter'}
-              className={`cyber-cut-sm flex h-11 items-center gap-1 border px-2.5 text-[11px] font-black tracking-wider backdrop-blur-md transition active:scale-95 sm:h-9 ${
+              className={`cyber-cut-sm hidden h-11 items-center gap-1 border px-2.5 text-[11px] font-black tracking-wider backdrop-blur-md transition active:scale-95 sm:flex sm:h-9 ${
                 showFps
                   ? 'border-[#39FF14]/70 bg-[#39FF14]/15 text-[#39FF14]'
                   : 'border-[#00F0FF]/35 bg-[#07070D]/86 text-white/70 hover:border-[#00F0FF]'
               }`}
             >
               <span>FPS</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title="Visuals, Bloom & Graphics Settings (ESC)"
+              className="cyber-cut-sm flex h-11 w-11 items-center justify-center border border-[#FCEE0A]/55 bg-[#FCEE0A]/14 text-[#FCEE0A] backdrop-blur-md transition hover:bg-[#FCEE0A]/26 active:scale-95 sm:h-9 sm:w-9"
+            >
+              <Settings className="h-4 w-4" />
             </button>
             <button
               type="button"
@@ -292,9 +322,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </button>
           </div>
 
-          {/* Kill / Elimination Feed (SKYCRASH) */}
+          {/* Kill / Elimination Feed (SKYCRASH & SKYKING) */}
           {!isSkyball && (
-            <div className="mt-6 flex flex-col items-end gap-1 sm:mt-0 sm:gap-1.5">
+            <div className="mt-12 flex flex-col items-end gap-1 lg:mt-0 sm:gap-1.5">
               {hud.killFeed.map((evt) => (
                 <div
                   key={evt.id}
@@ -329,9 +359,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       </div>
 
-      {/* Top-Center Cyberpunk Broadcast Scoreboard (SKYBALL) */}
-      {isSkyball && (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 sm:top-4">
+      {/* Unified Non-Overlapping Top-Center Stack (Scoreboards, Zone Pill, Notices, Shrink Warning, Mobile Buffs & Callouts) */}
+      <div className="pointer-events-none fixed top-[4.25rem] left-1/2 z-30 flex max-w-[94vw] -translate-x-1/2 flex-col items-center gap-1.5 lg:top-4">
+        {/* SKYBALL Broadcast Scoreboard */}
+        {isSkyball && (
           <div className="cyber-cut relative flex items-center overflow-hidden border border-[#00F0FF]/55 bg-[#07070D]/92 shadow-[0_0_32px_rgba(0,240,255,0.22),0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-xl">
             <div className="animate-rgb-bar absolute inset-x-0 top-0 h-[2.5px]" />
             <div className="flex items-center gap-2 border-r border-[#00F0FF]/25 bg-[#00F0FF]/16 px-3.5 py-1.5 sm:px-5 sm:py-2">
@@ -368,87 +399,181 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </span>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Off-Screen Directional Ball Arrow (SKYBALL) */}
-      {isSkyball && hud.ballIndicator.visible && hud.phase === 'playing' && hud.localAlive && (
-        <div
-          className="pointer-events-none fixed z-25 -translate-x-1/2 -translate-y-1/2"
-          style={{
-            left: `${indicatorLeftPct}%`,
-            top: `${indicatorTopPct}%`,
-          }}
-        >
-          <div className="cyber-cut-sm flex flex-col items-center gap-0.5 border border-[#FCEE0A] bg-[#07070D]/90 px-2.5 py-1.5 shadow-[0_0_22px_rgba(252,238,10,0.45)] backdrop-blur-md">
-            <Navigation
-              className="h-5 w-5 fill-[#FCEE0A] text-[#FCEE0A]"
-              style={{ transform: `rotate(${indicatorAngleDeg}deg)` }}
-            />
-            <span className="font-mono text-[10px] font-black text-[#00F0FF]">
-              {hud.ballIndicator.distance}m
-            </span>
+        {/* SKYKING Broadcast Leaderboard & Zone Status */}
+        {isSkyking && (
+          <>
+            <div className="cyber-cut relative flex items-center gap-2.5 overflow-hidden border border-[#FF0055]/60 bg-[#07070D]/92 px-3 py-1.5 shadow-[0_0_32px_rgba(255,0,85,0.22),0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-xl sm:gap-3 sm:px-4">
+              <div className="animate-rgb-bar absolute inset-x-0 top-0 h-[2.5px]" />
+              <div
+                className={`font-display text-sm font-black tracking-wider sm:text-base ${
+                  hud.skykingTimeRemaining <= 15 ? 'animate-pulse text-[#FF0055]' : 'text-[#FCEE0A]'
+                }`}
+              >
+                {formatClock(hud.skykingTimeRemaining)}
+              </div>
+              <span className="text-[#00F0FF]/40">//</span>
+              <div className="flex items-center gap-2">
+                {hud.skykingLeaders.map((entry, idx) => (
+                  <div key={entry.id} className="flex items-center gap-1 text-[11px] font-black">
+                    {idx === 0 && <Crown className="h-3 w-3 text-[#FCEE0A]" />}
+                    <span
+                      className="max-w-[58px] truncate sm:max-w-[82px]"
+                      style={{ color: getUiTextColor(entry.color) }}
+                    >
+                      {entry.nickname}
+                    </span>
+                    <span className="font-mono text-[#FCEE0A]">{entry.points}</span>
+                  </div>
+                ))}
+              </div>
+              <span className="hidden text-[#00F0FF]/40 sm:inline">//</span>
+              <span
+                className={`hidden font-mono text-[10px] font-black tracking-wider uppercase sm:inline ${
+                  hud.skykingZoneShiftIn <= 5 ? 'animate-pulse text-[#FCEE0A]' : 'text-[#00F0FF]'
+                }`}
+              >
+                SHIFT {hud.skykingZoneShiftIn}s
+              </span>
+            </div>
+
+            {hud.phase === 'playing' && hud.localAlive && (
+              <div
+                className={`cyber-cut-sm border px-3 py-0.5 text-[10px] font-black tracking-[0.2em] uppercase backdrop-blur-md ${
+                  hud.skykingZoneContested && hud.skykingInZone
+                    ? 'animate-pulse border-[#FF0055] bg-[#FF0055]/24 text-[#FF0055]'
+                    : hud.skykingInZone
+                      ? 'border-[#39FF14] bg-[#39FF14]/20 text-[#39FF14] shadow-[0_0_16px_rgba(57,255,20,0.3)]'
+                      : 'border-[#00F0FF]/45 bg-[#07070D]/85 text-[#00F0FF]'
+                }`}
+              >
+                {hud.skykingZoneContested && hud.skykingInZone
+                  ? 'ZONE CONTESTED // +7 PTS/S'
+                  : hud.skykingInZone
+                    ? 'HOLDING ZONE // +15 PTS/S'
+                    : 'ENTER NEON ZONE TO SCORE'}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Reconnecting / Host Migration Notices */}
+        {reconnecting && (
+          <div className="cyber-cut-sm flex items-center gap-2 border border-[#FCEE0A] bg-[#07070D]/92 px-4 py-1.5 text-xs font-black tracking-wider text-[#FCEE0A] uppercase shadow-lg backdrop-blur-md">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FCEE0A]" />
+            Reconnecting to room…
           </div>
-        </div>
-      )}
+        )}
+        {hostMigratedNotice && (
+          <div className="cyber-cut-sm border border-[#00F0FF]/70 bg-[#07070D]/92 px-4 py-1 text-xs font-black text-[#00F0FF] shadow-lg backdrop-blur-md">
+            {hostMigratedNotice}
+          </div>
+        )}
 
-      {/* Reconnecting / Host Migration Notices */}
-      {(reconnecting || hostMigratedNotice) && (
-        <div className="fixed top-[4.6rem] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 sm:top-16">
-          {reconnecting && (
-            <div className="cyber-cut-sm flex items-center gap-2 border border-[#FCEE0A] bg-[#07070D]/92 px-4 py-1.5 text-xs font-black tracking-wider text-[#FCEE0A] uppercase shadow-lg backdrop-blur-md">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FCEE0A]" />
-              Reconnecting to room…
-            </div>
-          )}
-          {hostMigratedNotice && (
-            <div className="cyber-cut-sm border border-[#00F0FF]/70 bg-[#07070D]/92 px-4 py-1 text-xs font-black text-[#00F0FF] shadow-lg backdrop-blur-md">
-              {hostMigratedNotice}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Top-Center Shrink Warning Banner (SKYCRASH) */}
-      {!isSkyball && hud.shrinkWarningText && hud.phase === 'playing' && (
-        <div className="fixed top-[4.25rem] left-1/2 -translate-x-1/2 sm:top-6">
+        {/* SKYCRASH Shrink Warning Banner */}
+        {!isSkyball && !isSkyking && hud.shrinkWarningText && hud.phase === 'playing' && (
           <div className="cyber-cut-sm flex animate-pulse items-center gap-2 border border-[#FF0055] bg-[#07070D]/92 px-3.5 py-1 text-[11px] font-black whitespace-nowrap tracking-widest text-[#FCEE0A] uppercase shadow-[0_0_26px_rgba(255,0,85,0.45)] backdrop-blur-md sm:px-4 sm:py-1.5 sm:text-xs">
             <AlertTriangle className="h-3.5 w-3.5 text-[#FF0055] sm:h-4 sm:w-4" />
             {hud.shrinkWarningText}
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Live Arcade Action Callout Pop-Up (MEGA SAVE!, RING OUT!, POWER STRIKE!, CLUTCH SAVE!) */}
-      {hud.actionCallout && !hud.goalBanner && hud.phase === 'playing' && (
-        <div
-          key={hud.actionCallout.id}
-          className="animate-countdown-pop fixed top-[5.8rem] left-1/2 z-30 -translate-x-1/2 sm:top-[5.2rem]"
-        >
-          <div
-            className="cyber-cut flex flex-col items-center border bg-[#07070D]/92 px-5 py-2 text-center shadow-[0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-xl"
-            style={{
-              borderColor: `${hud.actionCallout.color}cc`,
-              boxShadow: `0 0 32px ${hud.actionCallout.color}55`,
-            }}
-          >
-            <div
-              className="font-display cyber-glitch-subtle text-lg font-black tracking-widest uppercase sm:text-2xl"
-              style={{
-                color: hud.actionCallout.color,
-                textShadow: `0 0 22px ${hud.actionCallout.color}cc`,
-              }}
-            >
-              {hud.actionCallout.title}
-            </div>
-            {hud.actionCallout.subtitle && (
-              <div className="text-[11px] font-bold text-white/85">
-                {hud.actionCallout.subtitle}
+        {/* Mobile Active Timed Buff Pills (stacked cleanly below scoreboards with zero overlap!) */}
+        {touch && hud.localAlive && hasAnyActiveBuff && (
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {hud.superBoostRemaining > 0 && (
+              <div className="cyber-cut-sm flex items-center gap-1.5 border border-[#FCEE0A] bg-[#FCEE0A]/20 px-2.5 py-0.5 text-[11px] font-black text-[#FCEE0A] shadow-[0_0_16px_rgba(252,238,10,0.45)] backdrop-blur-md">
+                <Flame className="h-3 w-3" />
+                TURBO {hud.superBoostRemaining.toFixed(1)}s
+              </div>
+            )}
+            {hud.shieldRemaining > 0 && (
+              <div className="cyber-cut-sm flex items-center gap-1.5 border border-[#00FF9F] bg-[#00FF9F]/18 px-2.5 py-0.5 text-[11px] font-black text-[#00FF9F] shadow-[0_0_16px_rgba(0,255,159,0.4)] backdrop-blur-md">
+                <Shield className="h-3 w-3" />
+                SHIELD {hud.shieldRemaining.toFixed(1)}s
+              </div>
+            )}
+            {hud.heavyArmorRemaining > 0 && (
+              <div className="cyber-cut-sm flex items-center gap-1.5 border border-slate-300/80 bg-slate-300/18 px-2.5 py-0.5 text-[11px] font-black text-slate-100 shadow-[0_0_16px_rgba(203,213,225,0.35)] backdrop-blur-md">
+                <ShieldPlus className="h-3 w-3" />
+                ARMOR {hud.heavyArmorRemaining.toFixed(1)}s
+              </div>
+            )}
+            {hud.anchorRemaining > 0 && (
+              <div className="cyber-cut-sm flex items-center gap-1.5 border border-[#9D00FF] bg-[#9D00FF]/25 px-2.5 py-0.5 text-[11px] font-black text-[#e9d5ff] shadow-[0_0_16px_rgba(157,0,255,0.5)] backdrop-blur-md">
+                <Magnet className="h-3 w-3 text-[#c084fc]" />
+                ANCHOR {hud.anchorRemaining.toFixed(1)}s
               </div>
             )}
           </div>
-        </div>
-      )}
+        )}
+
+        {/* Live Arcade Action Callout Pop-Up (MEGA SAVE!, RING OUT!, POWER STRIKE!, CLUTCH SAVE!, ZONE CAPTURED!) */}
+        {hud.actionCallout && !hud.goalBanner && hud.phase === 'playing' && (
+          <div
+            key={hud.actionCallout.id}
+            className="animate-countdown-pop mt-0.5"
+          >
+            <div
+              className="cyber-cut flex flex-col items-center border bg-[#07070D]/92 px-5 py-2 text-center shadow-[0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-xl"
+              style={{
+                borderColor: `${hud.actionCallout.color}cc`,
+                boxShadow: `0 0 32px ${hud.actionCallout.color}55`,
+              }}
+            >
+              <div
+                className="font-display cyber-glitch-subtle text-lg font-black tracking-widest uppercase sm:text-2xl"
+                style={{
+                  color: hud.actionCallout.color,
+                  textShadow: `0 0 22px ${hud.actionCallout.color}cc`,
+                }}
+              >
+                {hud.actionCallout.title}
+              </div>
+              {hud.actionCallout.subtitle && (
+                <div className="text-[11px] font-bold text-white/85">
+                  {hud.actionCallout.subtitle}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Off-Screen Directional Indicator Arrow (SKYBALL Ball OR SKYKING Neon Zone) */}
+      {(isSkyball || isSkyking) &&
+        hud.ballIndicator.visible &&
+        hud.phase === 'playing' &&
+        hud.localAlive && (
+          <div
+            className="pointer-events-none fixed z-25 -translate-x-1/2 -translate-y-1/2"
+            style={{
+              left: `${indicatorLeftPct}%`,
+              top: `${indicatorTopPct}%`,
+            }}
+          >
+            <div
+              className={`cyber-cut-sm flex flex-col items-center gap-0.5 border bg-[#07070D]/90 px-2.5 py-1.5 backdrop-blur-md ${
+                isSkyking
+                  ? 'border-[#FF0055] shadow-[0_0_22px_rgba(255,0,85,0.5)]'
+                  : 'border-[#FCEE0A] shadow-[0_0_22px_rgba(252,238,10,0.45)]'
+              }`}
+            >
+              <Navigation
+                className={`h-5 w-5 ${
+                  isSkyking
+                    ? 'fill-[#FF0055] text-[#FF0055]'
+                    : 'fill-[#FCEE0A] text-[#FCEE0A]'
+                }`}
+                style={{ transform: `rotate(${indicatorAngleDeg}deg)` }}
+              />
+              <span className="font-mono text-[10px] font-black text-[#00F0FF]">
+                {isSkyking ? `ZONE ${hud.ballIndicator.distance}m` : `${hud.ballIndicator.distance}m`}
+              </span>
+            </div>
+          </div>
+        )}
 
       {/* Center Dramatic GOAL! Celebration Banner (SKYBALL) */}
       {isSkyball && hud.goalBanner && (
@@ -512,15 +637,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-2 md:mx-0">
           {hud.localAlive ? (
             <>
-              {/* Active Timed Buff Pills */}
-              {hasAnyActiveBuff && (
-                <div
-                  className={
-                    touch
-                      ? 'fixed top-[6.5rem] left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2'
-                      : 'flex flex-wrap items-center justify-center gap-2'
-                  }
-                >
+              {/* Desktop Active Timed Buff Pills */}
+              {!touch && hasAnyActiveBuff && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   {hud.superBoostRemaining > 0 && (
                     <div className="cyber-cut-sm flex items-center gap-1.5 border border-[#FCEE0A] bg-[#FCEE0A]/20 px-3 py-1 text-xs font-black text-[#FCEE0A] shadow-[0_0_16px_rgba(252,238,10,0.45)] backdrop-blur-md">
                       <Flame className="h-3.5 w-3.5" />
@@ -699,6 +818,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </div>
               </div>
             </>
+          ) : isSkyking && !hud.isLateJoiner ? (
+            /* Fast 2.5s Cyber-Respawn Banner (SKYKING only — SKYCRASH remains strict no-respawn!) */
+            <div className="cyber-cut flex w-full items-center justify-center gap-3 border border-[#00F0FF]/70 bg-[#07070D]/92 px-5 py-3.5 shadow-[0_0_28px_rgba(0,240,255,0.28)] backdrop-blur-xl">
+              <Loader2 className="h-5 w-5 animate-spin text-[#00F0FF]" />
+              <div className="text-center">
+                <div className="font-display text-sm font-black tracking-[0.2em] text-[#FCEE0A] uppercase">
+                  CYBER-REDEPLOY IN {Math.max(0.1, hud.skykingRespawnIn).toFixed(1)}s
+                </div>
+                <div className="text-[11px] font-bold text-[#00F0FF]/80">
+                  Spawning with 1.8s Aegis Protection — get back to the Neon Zone!
+                </div>
+              </div>
+            </div>
           ) : (
             /* Enhanced Cyberpunk Spectator Banner (Eliminated OR Late Joiner!) */
             <div

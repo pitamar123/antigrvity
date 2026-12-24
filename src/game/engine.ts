@@ -13,6 +13,7 @@ import type {
   CraftKinematics,
   EliminationEvent,
   GameMode,
+  GameSettings,
   GoalBannerInfo,
   HudSnapshot,
   MapId,
@@ -25,6 +26,8 @@ import type {
   ScoreRow,
   SkyballDurationMin,
   SkycrashMatchScaling,
+  SkykingLeaderEntry,
+  SkykingZoneState,
   TeamId,
 } from '../types/game';
 import type { CompactBallTuple, GameNetEvent, PosePacket, SharedMatchState } from '../types/net';
@@ -39,6 +42,7 @@ import {
   BOT_ROSTER,
   computeSkyballPowerUpScaling,
   computeSkycrashScaling,
+  computeSkykingScaling,
   COUNTDOWN_SECONDS,
   CRAFT_HOVER_HEIGHT,
   HEAVY_ARMOR_DURATION_MS,
@@ -56,6 +60,16 @@ import {
   SKYBALL_HALF_L,
   SKYBALL_KICKOFF_SECONDS,
   SKYBALL_MATCH_DURATION_MS,
+  SKYKING_CONTESTED_PTS_PER_SEC,
+  SKYKING_KO_BONUS,
+  SKYKING_MATCH_DURATION_MS,
+  SKYKING_REGICIDE_BONUS,
+  SKYKING_RESPAWN_MS,
+  SKYKING_SOLO_PTS_PER_SEC,
+  SKYKING_SPAWN_SHIELD_MS,
+  SKYKING_TARGET_POINTS,
+  SKYKING_ZONE_DURATION_MS,
+  SKYKING_ZONE_RADIUS,
   SUPER_BOOST_DURATION_MS,
   TEAM_COLORS,
 } from './constants';
@@ -84,6 +98,7 @@ import {
   createPowerUpArtifact,
   type PowerUpArtifactVisual,
 } from './powerups';
+import { applyPresetToSettings, createDefaultSettings } from './settings';
 import {
   applyShockwaveToBall,
   createInitialBall,
@@ -95,6 +110,7 @@ import {
   stepSkyballCraft,
 } from './skyball';
 import { SkyboxEnvironment } from './skybox';
+import { pickNextZoneCenter, SkykingZoneVisual } from './skyking';
 import { SKYBALL_BOOST_PADS, SkyballStadium } from './stadium';
 
 export type { QualityTier };
@@ -106,6 +122,7 @@ export interface EngineCallbacks {
   onSendEvent: (evt: GameNetEvent) => void;
   onHostUpdateMatch: (next: SharedMatchState) => void;
   onMuteChanged: (muted: boolean) => void;
+  onSettingsChanged?: (next: GameSettings) => void;
 }
 
 const FIXED_DT = 1 / 60;
@@ -137,12 +154,14 @@ export class SkycrashEngine {
   private camera: THREE.PerspectiveCamera;
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
+  private outputPass: OutputPass;
 
   private skybox: SkyboxEnvironment;
   private arena: HexArena;
   private arenaEvents: ArenaEventManager;
   private stadium: SkyballStadium;
   private ballVisual: SkyballVisual;
+  private skykingZoneVisual: SkykingZoneVisual;
   private particles: ParticleSystem;
   public readonly audio: SoundEngine;
   private input: InputController;
@@ -162,6 +181,7 @@ export class SkycrashEngine {
   private pendingOrbClaims = new Map<string, number>();
   private pendingBoostPadClaims = new Map<string, number>();
   private clockOffsetMs = 0;
+  private lastNonZeroClockOffsetMs = 0;
 
   // Mode, Map & Match State
   private mode: 'lobby' | 'solo' | 'multiplayer' = 'lobby';
@@ -184,6 +204,8 @@ export class SkycrashEngine {
   private teamById = new Map<string, TeamId>();
   private orbVisuals = new Map<string, PowerUpArtifactVisual>();
   private activeOrbs: PowerUpOrb[] = [];
+  private scratchCraftList: CraftKinematics[] = [];
+  private scratchTeamRecord: Record<string, TeamId> = {};
 
   // SKYBALL state
   private ball: BallState = createInitialBall();
@@ -205,6 +227,18 @@ export class SkycrashEngine {
   private lastPowerStrikeTouchId: string | null = null;
   private lastPowerStrikeTouchAt = 0;
 
+  // SKYKING (Neon Zone Control) state
+  private skykingZone: SkykingZoneState | null = null;
+  private skykingScores = new Map<string, number>();
+  private skykingLeaderId: string | null = null;
+  private lastZoneHolderId: string | null = null;
+  private lastCrownLeaderId: string | null = null;
+  private skykingClockMsRemaining = SKYKING_MATCH_DURATION_MS;
+  private skykingClockAnchorEpoch = 0;
+  private skykingRespawnAt = new Map<string, number>();
+  private skykingArenaRings = 8;
+  private lastSkykingPublishAt = 0;
+
   // Match timing, dynamic player-count scaling, arena events, juice & scoring
   private skycrashScaling: SkycrashMatchScaling = computeSkycrashScaling(8);
   private currentRoundId = -1;
@@ -215,6 +249,7 @@ export class SkycrashEngine {
   private nextPowerUpAtEpoch = 0;
   private nextArenaEventAtEpoch = 0;
   private lastArenaEventType: ArenaEventType | null = null;
+  private lastSeenArenaEventId: string | null = null;
   private shrinkWarningText: string | null = null;
   private actionCallout: ActionCallout | null = null;
   private hitStopUntilPerf = 0;
@@ -231,7 +266,8 @@ export class SkycrashEngine {
   private livePlayerIds = new Set<string>();
   private localElimSent = false;
 
-  // Camera state (reusable scratch vectors for zero per-frame allocations)
+  // Camera & Live Visual/Audio Settings state
+  private settings: GameSettings = createDefaultSettings();
   private camPos = new THREE.Vector3(0, 14, 24);
   private camLook = new THREE.Vector3(0, 0, 0);
   private desiredCamPos = new THREE.Vector3();
@@ -252,7 +288,7 @@ export class SkycrashEngine {
 
   private resizeObserver: ResizeObserver;
 
-  constructor(container: HTMLElement, callbacks: EngineCallbacks, initialQuality?: QualityTier) {
+  constructor(container: HTMLElement, callbacks: EngineCallbacks, initialSettings?: GameSettings) {
     this.container = container;
     this.callbacks = callbacks;
 
@@ -282,12 +318,13 @@ export class SkycrashEngine {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)),
-      0.32,
       0.46,
-      0.86
+      0.5,
+      0.8
     );
     this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
+    this.outputPass = new OutputPass();
+    this.composer.addPass(this.outputPass);
 
     const lobbyMap = getMapDefinition(DEFAULT_LOBBY_MAP_ID);
     this.skybox = new SkyboxEnvironment(this.scene, this.lowPower, this.renderer, lobbyMap);
@@ -295,12 +332,14 @@ export class SkycrashEngine {
     this.arenaEvents = new ArenaEventManager(this.scene);
     this.stadium = new SkyballStadium(this.scene, lobbyMap);
     this.ballVisual = new SkyballVisual(this.scene);
+    this.skykingZoneVisual = new SkykingZoneVisual(this.scene);
     this.particles = new ParticleSystem(this.scene);
     this.audio = new SoundEngine();
 
     this.input = new InputController({
       onMuteToggle: () => {
         const muted = this.audio.toggleMute();
+        this.settings = { ...this.settings, muted };
         this.callbacks.onMuteChanged(muted);
       },
       onBallCamToggle: () => {
@@ -330,20 +369,8 @@ export class SkycrashEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    // Pick starting quality tier (URL override > persisted user choice > device default)
-    const forced = new URLSearchParams(window.location.search).get('quality');
-    let startTier: QualityTier = 'high';
-    if (forced === 'low' || forced === 'medium' || forced === 'high') {
-      startTier = forced;
-      this.adaptiveQuality = false;
-    } else if (initialQuality) {
-      startTier = initialQuality;
-      this.adaptiveQuality = false;
-    } else if (this.lowPower) {
-      const cores = navigator.hardwareConcurrency || 8;
-      startTier = cores <= 4 ? 'low' : 'medium';
-    }
-    this.applyQuality(startTier);
+    const startSettings = initialSettings ? { ...initialSettings } : createDefaultSettings();
+    this.applySettings(startSettings);
 
     this.lastFrameTime = performance.now();
     this.fpsLastSample = this.lastFrameTime;
@@ -354,14 +381,90 @@ export class SkycrashEngine {
     return this.quality;
   }
 
+  public getSettings(): GameSettings {
+    return { ...this.settings };
+  }
+
   public setQuality(tier: QualityTier, userChosen = true): void {
+    const next = applyPresetToSettings(this.settings, tier);
     if (userChosen) {
-      this.adaptiveQuality = false;
+      next.adaptiveQuality = false;
     }
-    this.applyQuality(tier);
+    this.applySettings(next);
+  }
+
+  public setInputPaused(paused: boolean): void {
+    this.input.setPaused(paused);
+    if (paused) {
+      this.audio.setBoostActive(false);
+    }
+  }
+
+  /**
+   * Live-applies EVERY visual, bloom, graphics, camera, HUD, and audio setting across
+   * the entire 3D engine with zero scene reload or frame hitch!
+   */
+  public applySettings(next: GameSettings): void {
+    this.settings = { ...next };
+    this.quality = next.qualityPreset;
+    this.adaptiveQuality = next.adaptiveQuality;
+
+    // 1. Resolution Scale & Pixel Ratio
+    const dpr = window.devicePixelRatio || 1;
+    const ratio = Math.min(dpr, next.resolutionScale);
+    this.renderer.setPixelRatio(ratio);
+    this.composer.setPixelRatio(ratio);
+
+    // 2. Tone Mapping Exposure & Selective Bloom
+    this.renderer.toneMappingExposure = Math.max(0.7, Math.min(1.45, next.exposure));
+    this.bloomPass.strength = Math.max(0, Math.min(1.6, next.bloomStrength));
+    this.bloomPass.threshold = Math.max(0.4, Math.min(1.0, next.bloomThreshold));
+    this.bloomPass.radius = Math.max(0.05, Math.min(1.0, next.bloomRadius));
+
+    // 3. Shadows & Monolith Detail (truly toggle GPU shadow pass when off)
+    const shadowSize =
+      next.shadowQuality === 'high' ? 1024 : next.shadowQuality === 'low' ? 512 : 0;
+    this.renderer.shadowMap.enabled = shadowSize > 0;
+    if (shadowSize > 0) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.skybox.setShadowQuality(shadowSize);
+    this.arena.setUndersideVisible(shadowSize > 0);
+
+    // 4. Emissive Glow Multiplier, RGB Underglow, Particles & Nametags
+    this.arena.setEmissiveMultiplier(next.emissiveIntensity);
+    this.arenaEvents.setEmissiveMultiplier(next.emissiveIntensity);
+    this.stadium.setEmissiveMultiplier(next.emissiveIntensity);
+    this.ballVisual.setEmissiveMultiplier(next.emissiveIntensity);
+    this.skykingZoneVisual.setEmissiveMultiplier(next.emissiveIntensity);
+    for (const vis of this.orbVisuals.values()) {
+      vis.setEmissiveMultiplier(next.emissiveIntensity);
+    }
+    this.particles.setDensity(next.particleDensity);
+
+    this.previewRig.setEmissiveMultiplier(next.emissiveIntensity);
+    this.previewRig.setUnderGlowEnabled(next.rgbUnderglow);
+    this.previewRig.setNametagVisible(next.showNametags);
+    for (const [id, rig] of this.rigs.entries()) {
+      rig.setEmissiveMultiplier(next.emissiveIntensity);
+      rig.setUnderGlowEnabled(next.rgbUnderglow);
+      rig.setNametagVisible(next.showNametags && id !== this.localPlayerId);
+    }
+
+    // 5. Audio Volume & Mute
+    this.audio.setVolume(next.masterVolume / 100);
+    this.audio.setMuted(next.muted);
+
+    this.perfFrames = 0;
+    this.perfAccum = 0;
+    this.perfWarmup = 120;
+    this.handleResize();
   }
 
   public setClockOffset(offsetMs: number): void {
+    if (offsetMs !== 0) {
+      this.lastNonZeroClockOffsetMs = offsetMs;
+    }
     this.clockOffsetMs = offsetMs;
   }
 
@@ -379,52 +482,23 @@ export class SkycrashEngine {
     this.skybox.setMap(def);
     this.arena.applyMapTheme(def);
     this.stadium.applyMapTheme(def);
-    this.skybox.setShadowQuality(
-      this.quality === 'high' ? 1024 : this.quality === 'medium' ? 512 : 0
-    );
+    this.arena.setEmissiveMultiplier(this.settings.emissiveIntensity);
+    this.stadium.setEmissiveMultiplier(this.settings.emissiveIntensity);
+    const shadowSize =
+      this.settings.shadowQuality === 'high' ? 1024 : this.settings.shadowQuality === 'low' ? 512 : 0;
+    this.skybox.setShadowQuality(shadowSize);
   }
 
   private applyArenaVisibility(): void {
     const showSkyball = this.mode !== 'lobby' && this.activeGameMode === 'skyball';
+    const showSkyking = this.mode !== 'lobby' && this.activeGameMode === 'skyking';
     this.arena.group.visible = !showSkyball;
     this.stadium.setVisible(showSkyball);
     this.ballVisual.setVisible(showSkyball);
+    this.skykingZoneVisual.setVisible(showSkyking);
   }
 
-  /** Quality tiers: high = full selective bloom (DPR capped 1.5), medium = light bloom + cheaper pixels/shadows, low = direct render (no bloom/shadows). */
-  private applyQuality(tier: QualityTier): void {
-    this.quality = tier;
-    const dpr = window.devicePixelRatio || 1;
-    const cap = tier === 'high' ? 1.5 : tier === 'medium' ? 1.0 : this.lowPower ? 0.9 : 1.0;
-    const ratio = Math.min(dpr, cap);
-    this.renderer.setPixelRatio(ratio);
-    this.composer.setPixelRatio(ratio);
-
-    // Selective neon bloom tuned cleanly per tier (low bypasses EffectComposer completely)
-    if (tier === 'high') {
-      this.bloomPass.strength = 0.46;
-      this.bloomPass.radius = 0.5;
-      this.bloomPass.threshold = 0.8;
-    } else if (tier === 'medium') {
-      this.bloomPass.strength = 0.34;
-      this.bloomPass.radius = 0.44;
-      this.bloomPass.threshold = 0.84;
-    }
-
-    this.skybox.setShadowQuality(tier === 'high' ? 1024 : tier === 'medium' ? 512 : 0);
-    this.arena.setUndersideVisible(tier === 'high');
-
-    const glow = tier !== 'low';
-    this.previewRig.setUnderGlowEnabled(glow);
-    for (const rig of this.rigs.values()) rig.setUnderGlowEnabled(glow);
-
-    this.perfFrames = 0;
-    this.perfAccum = 0;
-    this.perfWarmup = 120;
-    this.handleResize();
-  }
-
-  /** Steps quality down when the average frame time stays too high. Never steps back up (avoids flip-flopping). */
+  /** Steps quality down when the average frame time stays too high. Keeps adaptiveQuality enabled & notifies UI. */
   private monitorPerformance(frameMs: number): void {
     if (!this.adaptiveQuality || this.quality === 'low') return;
     if (frameMs > 250) return; // tab switch / one-off hitch
@@ -439,7 +513,13 @@ export class SkycrashEngine {
       this.perfFrames = 0;
       this.perfAccum = 0;
       if (avg > 26) {
-        this.applyQuality(this.quality === 'high' ? 'medium' : 'low');
+        const nextTier: QualityTier = this.quality === 'high' ? 'medium' : 'low';
+        const next = {
+          ...applyPresetToSettings(this.settings, nextTier),
+          adaptiveQuality: true,
+        };
+        this.applySettings(next);
+        this.callbacks.onSettingsChanged?.(next);
       }
     }
   }
@@ -454,10 +534,11 @@ export class SkycrashEngine {
     this.bloomPass.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
   }
 
-  /** Wider vertical FOV on portrait screens so the arena stays visible. */
+  /** Wider vertical FOV on portrait screens so the arena stays visible, honoring user FOV slider. */
   private getBaseFov(): number {
+    const base = Math.max(55, Math.min(85, this.settings.fov));
     const aspect = this.camera.aspect;
-    return aspect < 1 ? 60 + (1 - aspect) * 45 : 60;
+    return aspect < 1 ? base + (1 - aspect) * 42 : base;
   }
 
   public setTouchStick(x: number, y: number): void {
@@ -502,6 +583,13 @@ export class SkycrashEngine {
     this.currentRoundId = -1;
     this.sharedMatchState = null;
     this.skycrashScaling = computeSkycrashScaling(8);
+    this.skykingZone = null;
+    this.skykingScores.clear();
+    this.skykingLeaderId = null;
+    this.lastZoneHolderId = null;
+    this.lastCrownLeaderId = null;
+    this.lastSeenArenaEventId = null;
+    this.skykingRespawnAt.clear();
     this.input.setEnabled(false);
     this.audio.setBoostActive(false);
     this.clearMatchActors();
@@ -528,15 +616,19 @@ export class SkycrashEngine {
     this.previewRig.root.visible = false;
     this.clearMatchActors();
 
-    // Dynamic player-count scaling for SKYCRASH (2P tight duel -> 10P epic grand arena!)
+    // Dynamic player-count scaling for SKYCRASH & SKYKING (2P tight duel -> 10P epic grand arena!)
     const totalParticipants = 1 + Math.max(1, Math.min(9, botCount));
     this.skycrashScaling = computeSkycrashScaling(totalParticipants);
+    const skykingScaling = computeSkykingScaling(totalParticipants);
+    this.skykingArenaRings = skykingScaling.arenaRings;
 
     // Pick a fresh random map (no back-to-back repeats; honors ?map=<id> for testing)
     const nextMap = pickRandomMapId(this.lastMatchMapId);
     this.lastMatchMapId = nextMap;
     this.applyMap(nextMap);
-    this.arena.reset(this.skycrashScaling.arenaRings);
+    this.arena.reset(
+      gameMode === 'skyking' ? skykingScaling.arenaRings : this.skycrashScaling.arenaRings
+    );
     this.arenaEvents.clear();
     this.applyArenaVisibility();
 
@@ -603,12 +695,19 @@ export class SkycrashEngine {
     this.phase = 'countdown';
     this.matchStartEpoch = now + COUNTDOWN_SECONDS * 1000;
     this.lastCountdownBeep = -1;
-    this.currentShrinkRing = this.skycrashScaling.arenaRings;
+    this.currentShrinkRing =
+      gameMode === 'skyking' ? skykingScaling.arenaRings : this.skycrashScaling.arenaRings;
     this.nextShrinkAtEpoch = this.matchStartEpoch + this.skycrashScaling.shrinkInitialDelayMs;
     this.nextPowerUpAtEpoch =
-      this.matchStartEpoch + (gameMode === 'skyball' ? 3500 : Math.min(2800, this.skycrashScaling.powerUpIntervalMs * 0.6));
+      this.matchStartEpoch +
+      (gameMode === 'skyball'
+        ? 3500
+        : gameMode === 'skyking'
+          ? 2400
+          : Math.min(2800, this.skycrashScaling.powerUpIntervalMs * 0.6));
     this.nextArenaEventAtEpoch = this.matchStartEpoch + this.skycrashScaling.arenaEventInitialDelayMs;
     this.lastArenaEventType = null;
+    this.lastSeenArenaEventId = null;
     this.shrinkWarningText = null;
     this.actionCallout = null;
     this.hitStopUntilPerf = 0;
@@ -640,7 +739,34 @@ export class SkycrashEngine {
     this.skyballPendingOvertimeWin = null;
     this.boostPadRespawns = {};
     this.pendingBoostPadClaims.clear();
-    this.ballCamEnabled = true;
+    this.ballCamEnabled = this.settings.ballCamDefault;
+
+    // Reset SKYKING state
+    this.skykingScores.clear();
+    this.skykingRespawnAt.clear();
+    this.skykingLeaderId = null;
+    this.lastZoneHolderId = null;
+    this.lastCrownLeaderId = null;
+    this.skykingClockMsRemaining = SKYKING_MATCH_DURATION_MS;
+    this.skykingClockAnchorEpoch = 0;
+    if (gameMode === 'skyking') {
+      for (const p of players) this.skykingScores.set(p.id, 0);
+      const first = pickNextZoneCenter(skykingScaling.arenaRings);
+      const next = pickNextZoneCenter(skykingScaling.arenaRings, first.x, first.z);
+      this.skykingZone = {
+        x: first.x,
+        z: first.z,
+        radius: SKYKING_ZONE_RADIUS,
+        startedAtEpoch: this.matchStartEpoch,
+        rotatesAtEpoch: this.matchStartEpoch + SKYKING_ZONE_DURATION_MS,
+        nextX: next.x,
+        nextZ: next.z,
+        holderId: null,
+        contested: false,
+      };
+    } else {
+      this.skykingZone = null;
+    }
 
     this.input.setEnabled(true);
     this.snapCameraBehindLocal();
@@ -671,17 +797,25 @@ export class SkycrashEngine {
     this.previewRig.root.visible = false;
 
     const nowEpoch = this.epochNow();
+    let effectiveState = matchState;
 
     // Detect brand new round (or late joiner entering an active round!)
-    if (matchState.roundId !== this.currentRoundId) {
-      this.currentRoundId = matchState.roundId;
+    if (effectiveState.roundId !== this.currentRoundId) {
+      this.currentRoundId = effectiveState.roundId;
       this.clearMatchActors();
       // Adopt host-computed dynamic player-count scaling parameters!
       this.skycrashScaling =
-        matchState.skycrashScaling ?? computeSkycrashScaling(matchState.spawnOrder.length);
-      this.applyMap(matchState.mapId ?? DEFAULT_LOBBY_MAP_ID);
+        effectiveState.skycrashScaling ?? computeSkycrashScaling(effectiveState.spawnOrder.length);
+      const skScaling = computeSkykingScaling(effectiveState.spawnOrder.length);
+      this.skykingArenaRings =
+        this.activeGameMode === 'skyking'
+          ? (effectiveState.shrinkRingIndex || skScaling.arenaRings)
+          : skScaling.arenaRings;
+      this.applyMap(effectiveState.mapId ?? DEFAULT_LOBBY_MAP_ID);
       this.lastMatchMapId = this.activeMapId;
-      this.arena.reset(this.skycrashScaling.arenaRings);
+      this.arena.reset(
+        this.activeGameMode === 'skyking' ? this.skykingArenaRings : this.skycrashScaling.arenaRings
+      );
       this.arenaEvents.clear();
       this.applyArenaVisibility();
       this.interpolator.clear();
@@ -690,72 +824,169 @@ export class SkycrashEngine {
       this.pendingOrbClaims.clear();
       this.pendingBoostPadClaims.clear();
 
-      this.setupRoundActors(players, matchState.spawnOrder, true, matchState.teams ?? {});
-      this.matchStartEpoch = matchState.matchStartEpoch;
+      this.setupRoundActors(players, effectiveState.spawnOrder, true, effectiveState.teams ?? {});
+      this.matchStartEpoch = effectiveState.matchStartEpoch;
       this.lastCountdownBeep = -1;
-      this.currentShrinkRing = matchState.shrinkRingIndex;
+      this.currentShrinkRing = effectiveState.shrinkRingIndex;
       this.nextShrinkAtEpoch = Math.max(
         nowEpoch + 3500,
-        matchState.matchStartEpoch + this.skycrashScaling.shrinkInitialDelayMs
+        effectiveState.matchStartEpoch + this.skycrashScaling.shrinkInitialDelayMs
       );
       this.nextPowerUpAtEpoch = Math.max(
         nowEpoch + 2200,
-        matchState.matchStartEpoch +
+        effectiveState.matchStartEpoch +
           (this.activeGameMode === 'skyball'
             ? 3500
-            : Math.min(2800, this.skycrashScaling.powerUpIntervalMs * 0.6))
+            : this.activeGameMode === 'skyking'
+              ? 2400
+              : Math.min(2800, this.skycrashScaling.powerUpIntervalMs * 0.6))
       );
       this.nextArenaEventAtEpoch = Math.max(
         nowEpoch + 5000,
-        matchState.matchStartEpoch + this.skycrashScaling.arenaEventInitialDelayMs
+        effectiveState.matchStartEpoch + this.skycrashScaling.arenaEventInitialDelayMs
       );
       this.lastArenaEventType = null;
+      this.lastSeenArenaEventId = null;
       this.shrinkWarningText = null;
       this.actionCallout = null;
       this.hitStopUntilPerf = 0;
       this.killFeed = [];
-      this.eliminatedOrder = [...matchState.eliminatedIds];
-      this.killCounts = new Map(Object.entries(matchState.killCounts));
-      this.saveCounts = new Map(Object.entries(matchState.saveCounts ?? {}));
+      this.eliminatedOrder = [...effectiveState.eliminatedIds];
+      this.killCounts = new Map(Object.entries(effectiveState.killCounts));
+      this.saveCounts = new Map(Object.entries(effectiveState.saveCounts ?? {}));
       this.survivalSecById.clear();
-      this.winnerId = matchState.winnerId;
-      this.winningTeam = matchState.winningTeam ?? null;
-      this.scoreboard = matchState.scoreboard;
-      this.mvpHighlights = matchState.mvpHighlights ?? [];
+      this.winnerId = effectiveState.winnerId;
+      this.winningTeam = effectiveState.winningTeam ?? null;
+      this.scoreboard = effectiveState.scoreboard;
+      this.mvpHighlights = effectiveState.mvpHighlights ?? [];
       this.spectateTargetId = null;
       this.localElimSent = false;
 
       // Sync SKYBALL state cleanly (including late joiners!)
       this.ball = createInitialBall();
-      this.skyballScore = matchState.skyballScore
-        ? { ...matchState.skyballScore }
+      this.skyballScore = effectiveState.skyballScore
+        ? { ...effectiveState.skyballScore }
         : { cyan: 0, orange: 0 };
       this.skyballClockMsRemaining =
-        matchState.skyballClockMsRemaining ?? SKYBALL_MATCH_DURATION_MS;
-      this.skyballClockAnchorEpoch = matchState.skyballClockAnchorEpoch ?? 0;
-      this.skyballOvertime = Boolean(matchState.skyballOvertime);
-      this.skyballKickoffSeq = matchState.skyballKickoffSeq ?? 0;
-      this.skyballKickoffEndEpoch = matchState.skyballKickoffEndEpoch ?? 0;
-      this.skyballGoalBanner = matchState.skyballGoalBanner ?? null;
+        effectiveState.skyballClockMsRemaining ?? SKYBALL_MATCH_DURATION_MS;
+      this.skyballClockAnchorEpoch = effectiveState.skyballClockAnchorEpoch ?? 0;
+      this.skyballOvertime = Boolean(effectiveState.skyballOvertime);
+      this.skyballKickoffSeq = effectiveState.skyballKickoffSeq ?? 0;
+      this.skyballKickoffEndEpoch = effectiveState.skyballKickoffEndEpoch ?? 0;
+      this.skyballGoalBanner = effectiveState.skyballGoalBanner ?? null;
       this.skyballGoalCelebrateUntil = 0;
       this.goalSlowMoUntilEpoch = 0;
       this.skyballPendingOvertimeWin = null;
-      this.boostPadRespawns = { ...(matchState.boostPadRespawns ?? {}) };
-      this.ballCamEnabled = true;
+      this.boostPadRespawns = { ...(effectiveState.boostPadRespawns ?? {}) };
+      this.ballCamEnabled = this.settings.ballCamDefault;
+
+      // Sync SKYKING state cleanly
+      this.skykingZone = effectiveState.skykingZone ? { ...effectiveState.skykingZone } : null;
+      this.skykingScores = new Map(Object.entries(effectiveState.skykingScores ?? {}));
+      this.skykingLeaderId = effectiveState.skykingLeaderId ?? null;
+      this.lastZoneHolderId = effectiveState.skykingZone?.holderId ?? null;
+      this.lastCrownLeaderId = effectiveState.skykingLeaderId ?? null;
+      this.skykingClockMsRemaining =
+        effectiveState.skykingClockMsRemaining ?? SKYKING_MATCH_DURATION_MS;
+      this.skykingClockAnchorEpoch = effectiveState.skykingClockAnchorEpoch ?? 0;
+      this.skykingRespawnAt = new Map(Object.entries(effectiveState.skykingRespawnAt ?? {}));
 
       this.input.setEnabled(true);
       this.snapCameraBehindLocal();
     } else {
-      // Seamless Host Migration mid-round: resume host director timers without resetting actors!
-      if (!wasHost && isHost && matchState.phase === 'playing') {
-        this.nextShrinkAtEpoch = nowEpoch + Math.min(this.skycrashScaling.shrinkIntervalMs, 5000);
-        this.nextPowerUpAtEpoch = nowEpoch + 2500;
-        this.nextArenaEventAtEpoch = nowEpoch + 6500;
+      // Seamless Host Migration mid-round: re-anchor all epoch timestamps to new host clock & recover active timers!
+      if (!wasHost && isHost) {
+        const skew = this.lastNonZeroClockOffsetMs;
+        this.lastNonZeroClockOffsetMs = 0;
+        this.clockOffsetMs = 0;
+        const shiftTs = (ts: number) => (ts > 0 ? Math.round(ts - skew) : ts);
+
+        const shiftedTileDrops: Record<string, { warnAt: number; dropAt: number }> = {};
+        for (const [k, v] of Object.entries(effectiveState.tileDrops)) {
+          shiftedTileDrops[k] = { warnAt: shiftTs(v.warnAt), dropAt: shiftTs(v.dropAt) };
+        }
+        const shiftedEvent = effectiveState.arenaEvent
+          ? {
+              ...effectiveState.arenaEvent,
+              startedAtEpoch: shiftTs(effectiveState.arenaEvent.startedAtEpoch),
+              expiresAtEpoch: shiftTs(effectiveState.arenaEvent.expiresAtEpoch),
+            }
+          : null;
+        const shiftedBoostPads: Record<string, number> = {};
+        if (effectiveState.boostPadRespawns) {
+          for (const [k, v] of Object.entries(effectiveState.boostPadRespawns)) {
+            shiftedBoostPads[k] = shiftTs(v);
+          }
+        }
+        const shiftedGoalBanner = effectiveState.skyballGoalBanner
+          ? {
+              ...effectiveState.skyballGoalBanner,
+              expiresAtEpoch: shiftTs(effectiveState.skyballGoalBanner.expiresAtEpoch),
+            }
+          : null;
+        const shiftedZone = effectiveState.skykingZone
+          ? {
+              ...effectiveState.skykingZone,
+              startedAtEpoch: shiftTs(effectiveState.skykingZone.startedAtEpoch),
+              rotatesAtEpoch: shiftTs(effectiveState.skykingZone.rotatesAtEpoch),
+            }
+          : null;
+        const shiftedRespawns: Record<string, number> = {};
+        if (effectiveState.skykingRespawnAt) {
+          for (const [k, v] of Object.entries(effectiveState.skykingRespawnAt)) {
+            shiftedRespawns[k] = shiftTs(v);
+          }
+        }
+
+        effectiveState = {
+          ...effectiveState,
+          hostId: selfId,
+          countdownStartEpoch: shiftTs(effectiveState.countdownStartEpoch),
+          matchStartEpoch: shiftTs(effectiveState.matchStartEpoch),
+          tileDrops: shiftedTileDrops,
+          arenaEvent: shiftedEvent,
+          skyballClockAnchorEpoch:
+            typeof effectiveState.skyballClockAnchorEpoch === 'number'
+              ? shiftTs(effectiveState.skyballClockAnchorEpoch)
+              : undefined,
+          skyballKickoffEndEpoch:
+            typeof effectiveState.skyballKickoffEndEpoch === 'number'
+              ? shiftTs(effectiveState.skyballKickoffEndEpoch)
+              : undefined,
+          skyballGoalBanner: shiftedGoalBanner,
+          boostPadRespawns: shiftedBoostPads,
+          skykingZone: shiftedZone,
+          skykingClockAnchorEpoch:
+            typeof effectiveState.skykingClockAnchorEpoch === 'number'
+              ? shiftTs(effectiveState.skykingClockAnchorEpoch)
+              : undefined,
+          skykingRespawnAt: shiftedRespawns,
+        };
+
+        // Resume any active SKYBALL goal celebration cleanly so migration during a goal never freezes kickoff!
+        if (shiftedGoalBanner && shiftedGoalBanner.expiresAtEpoch > nowEpoch) {
+          this.skyballGoalCelebrateUntil = shiftedGoalBanner.expiresAtEpoch;
+          this.skyballPendingOvertimeWin = effectiveState.skyballOvertime
+            ? shiftedGoalBanner.scoringTeam
+            : null;
+        } else if (shiftedGoalBanner && shiftedGoalBanner.expiresAtEpoch <= nowEpoch) {
+          this.skyballGoalCelebrateUntil = nowEpoch;
+          this.skyballPendingOvertimeWin = effectiveState.skyballOvertime
+            ? shiftedGoalBanner.scoringTeam
+            : null;
+        }
+
+        if (effectiveState.phase === 'playing') {
+          this.nextShrinkAtEpoch = nowEpoch + Math.min(this.skycrashScaling.shrinkIntervalMs, 5000);
+          this.nextPowerUpAtEpoch = nowEpoch + 2500;
+          this.nextArenaEventAtEpoch = nowEpoch + 6500;
+        }
+        this.publishHostState(effectiveState);
       }
 
       // Update profiles (e.g., host badge migration)
       for (const p of players) {
-        const team = matchState.teams?.[p.id] ?? p.team ?? this.teamById.get(p.id);
+        const team = effectiveState.teams?.[p.id] ?? p.team ?? this.teamById.get(p.id);
         const effColor = this.activeGameMode === 'skyball' && team ? TEAM_COLORS[team].hex : p.color;
         this.profiles.set(p.id, { ...p, color: effColor, team });
         const rig = this.rigs.get(p.id);
@@ -765,60 +996,136 @@ export class SkycrashEngine {
       }
     }
 
-    const prevPhase = this.phase;
-    this.phase = matchState.phase;
-    this.matchStartEpoch = matchState.matchStartEpoch;
-    this.currentShrinkRing = matchState.shrinkRingIndex;
-    this.eliminatedOrder = [...matchState.eliminatedIds];
-    this.killCounts = new Map(Object.entries(matchState.killCounts));
-    this.saveCounts = new Map(Object.entries(matchState.saveCounts ?? {}));
-    this.winnerId = matchState.winnerId;
-    this.winningTeam = matchState.winningTeam ?? null;
-    this.scoreboard = matchState.scoreboard;
-    if (matchState.mvpHighlights) {
-      this.mvpHighlights = matchState.mvpHighlights;
+    // Purge ghost crafts of disconnected peers immediately across ALL 3 game modes!
+    if (this.livePlayerIds.size > 0) {
+      for (const [id, craft] of this.crafts.entries()) {
+        if (id === this.localPlayerId) continue;
+        if (!this.livePlayerIds.has(id)) {
+          craft.alive = false;
+          craft.y = -100;
+          craft.vx = 0;
+          craft.vz = 0;
+          this.skykingRespawnAt.delete(id);
+          this.interpolator.remove(id);
+        }
+      }
     }
 
-    // Sync SKYBALL clock, score, boost pads, goal banner & post-goal kickoff resets
+    const prevPhase = this.phase;
+    this.phase = effectiveState.phase;
+    this.matchStartEpoch = effectiveState.matchStartEpoch;
+    this.currentShrinkRing = effectiveState.shrinkRingIndex;
+    this.eliminatedOrder = [...effectiveState.eliminatedIds];
+    this.killCounts = new Map(Object.entries(effectiveState.killCounts));
+    this.saveCounts = new Map(Object.entries(effectiveState.saveCounts ?? {}));
+    this.winnerId = effectiveState.winnerId;
+    this.winningTeam = effectiveState.winningTeam ?? null;
+    this.scoreboard = effectiveState.scoreboard;
+    if (effectiveState.mvpHighlights) {
+      this.mvpHighlights = effectiveState.mvpHighlights;
+    }
+
+    // Sync mode-specific authoritative state
     if (this.activeGameMode === 'skyball') {
-      if (matchState.skyballScore) {
-        this.skyballScore = { ...matchState.skyballScore };
+      if (effectiveState.skyballScore) {
+        this.skyballScore = { ...effectiveState.skyballScore };
       }
-      if (typeof matchState.skyballClockMsRemaining === 'number') {
-        this.skyballClockMsRemaining = matchState.skyballClockMsRemaining;
+      if (typeof effectiveState.skyballClockMsRemaining === 'number') {
+        this.skyballClockMsRemaining = effectiveState.skyballClockMsRemaining;
       }
-      if (typeof matchState.skyballClockAnchorEpoch === 'number') {
-        this.skyballClockAnchorEpoch = matchState.skyballClockAnchorEpoch;
+      if (typeof effectiveState.skyballClockAnchorEpoch === 'number') {
+        this.skyballClockAnchorEpoch = effectiveState.skyballClockAnchorEpoch;
       }
-      this.skyballOvertime = Boolean(matchState.skyballOvertime);
-      this.skyballGoalBanner = matchState.skyballGoalBanner ?? null;
-      if (matchState.boostPadRespawns) {
-        this.boostPadRespawns = { ...matchState.boostPadRespawns };
+      this.skyballOvertime = Boolean(effectiveState.skyballOvertime);
+      this.skyballGoalBanner = effectiveState.skyballGoalBanner ?? null;
+      if (effectiveState.boostPadRespawns) {
+        this.boostPadRespawns = { ...effectiveState.boostPadRespawns };
       }
 
-      const nextKickSeq = matchState.skyballKickoffSeq ?? 0;
+      const nextKickSeq = effectiveState.skyballKickoffSeq ?? 0;
       if (nextKickSeq > this.skyballKickoffSeq) {
         this.skyballKickoffSeq = nextKickSeq;
-        this.skyballKickoffEndEpoch = matchState.skyballKickoffEndEpoch ?? 0;
+        this.skyballKickoffEndEpoch = effectiveState.skyballKickoffEndEpoch ?? 0;
         this.lastCountdownBeep = -1;
         this.resetSkyballPositionsForKickoff();
-      } else if (typeof matchState.skyballKickoffEndEpoch === 'number') {
-        this.skyballKickoffEndEpoch = matchState.skyballKickoffEndEpoch;
+      } else if (typeof effectiveState.skyballKickoffEndEpoch === 'number') {
+        this.skyballKickoffEndEpoch = effectiveState.skyballKickoffEndEpoch;
+      }
+    } else if (this.activeGameMode === 'skyking') {
+      if (effectiveState.skykingZone) {
+        this.skykingZone = { ...effectiveState.skykingZone };
+      }
+      if (effectiveState.skykingScores) {
+        this.skykingScores = new Map(Object.entries(effectiveState.skykingScores));
+      }
+      this.skykingLeaderId = effectiveState.skykingLeaderId ?? null;
+      if (typeof effectiveState.skykingClockMsRemaining === 'number') {
+        this.skykingClockMsRemaining = effectiveState.skykingClockMsRemaining;
+      }
+      if (typeof effectiveState.skykingClockAnchorEpoch === 'number') {
+        this.skykingClockAnchorEpoch = effectiveState.skykingClockAnchorEpoch;
+      }
+      if (effectiveState.skykingRespawnAt) {
+        for (const [uid, ts] of Object.entries(effectiveState.skykingRespawnAt)) {
+          if (uid !== this.localPlayerId) {
+            this.skykingRespawnAt.set(uid, ts);
+          }
+        }
+      }
+      // Non-host Zone Capture & Crown Leader audio/HUD callouts
+      if (!this.isHost && effectiveState.phase === 'playing') {
+        const nextHolder = this.skykingZone?.holderId ?? null;
+        if (nextHolder && nextHolder !== this.lastZoneHolderId) {
+          if (nextHolder === this.localPlayerId) {
+            this.audio.playZoneCapture();
+            this.showActionCallout('ZONE CAPTURED!', '#00F0FF', 'Hold the Neon Zone to score!', 1550);
+          }
+        }
+        this.lastZoneHolderId = nextHolder;
+
+        const nextLeader = this.skykingLeaderId;
+        if (
+          nextLeader &&
+          nextLeader !== this.lastCrownLeaderId &&
+          (this.skykingScores.get(nextLeader) ?? 0) >= 8
+        ) {
+          const leaderName = this.profiles.get(nextLeader)?.nickname ?? 'Pilot';
+          if (nextLeader === this.localPlayerId) {
+            this.audio.playZoneCapture();
+            this.showActionCallout('CROWN CLAIMED!', '#FCEE0A', 'Defend your #1 lead!', 1750);
+          } else {
+            this.showActionCallout('NEW CROWN LEADER!', '#FCEE0A', `${leaderName} took #1!`, 1650);
+          }
+        }
+        this.lastCrownLeaderId = nextLeader;
       }
     } else {
       // Apply authoritative SKYCRASH tile drops & active arena event
-      this.arena.applyDropSchedule(matchState.tileDrops);
-      this.arenaEvents.setEvent(matchState.arenaEvent ?? null);
+      this.arena.applyDropSchedule(effectiveState.tileDrops);
+      const nextEvt = effectiveState.arenaEvent ?? null;
+      this.arenaEvents.setEvent(nextEvt);
+      if (nextEvt && nextEvt.id !== this.lastSeenArenaEventId) {
+        this.lastSeenArenaEventId = nextEvt.id;
+        if (!this.isHost && effectiveState.phase === 'playing') {
+          const meta = ARENA_EVENT_META[nextEvt.type];
+          this.audio.playEventChime();
+          this.showActionCallout(meta.label, meta.color, meta.subtitle, 2400);
+        }
+      } else if (!nextEvt) {
+        this.lastSeenArenaEventId = null;
+      }
     }
 
     // Sync power-up orbs
-    this.syncOrbVisuals(matchState.powerUps);
+    this.syncOrbVisuals(effectiveState.powerUps);
 
-    // Mark eliminated crafts as not alive (SKYCRASH)
-    for (const elimId of matchState.eliminatedIds) {
-      const craft = this.crafts.get(elimId);
-      if (craft && craft.alive && elimId !== this.localPlayerId) {
-        craft.alive = false;
+    // Mark eliminated crafts as not alive (SKYCRASH only; SKYKING respawns!)
+    if (this.activeGameMode === 'skycrash') {
+      for (const elimId of effectiveState.eliminatedIds) {
+        const craft = this.crafts.get(elimId);
+        if (craft && craft.alive && elimId !== this.localPlayerId) {
+          craft.alive = false;
+        }
       }
     }
 
@@ -832,6 +1139,7 @@ export class SkycrashEngine {
 
   public receiveRemotePose(playerId: string, pose: PosePacket): void {
     if (playerId === this.localPlayerId) return;
+    if (this.livePlayerIds.size > 0 && !this.livePlayerIds.has(playerId)) return;
     this.interpolator.push(playerId, pose, performance.now());
   }
 
@@ -898,17 +1206,30 @@ export class SkycrashEngine {
       }
     } else if (event.kind === 'ball_kick') {
       if (this.isHost && this.activeGameMode === 'skyball' && this.skyballGoalCelebrateUntil === 0) {
+        const preX = this.ball.x;
+        const preZ = this.ball.z;
+        const preVz = this.ball.vz;
         this.ball.vx = event.ix;
         this.ball.vy = Math.max(this.ball.vy * 0.4, event.iy);
         this.ball.vz = event.iz;
         this.ball.lastTouchId = event.strikerId;
         this.ball.lastTouchTeam = event.strikerTeam;
-        this.audio.playBallKick(event.powerShot);
-        const col = TEAM_COLORS[event.strikerTeam].hex;
-        this.particles.emitCollisionSparks(this.ball.x, this.ball.y, this.ball.z, col, '#ffffff', event.powerShot ? 1.3 : 0.75);
-        if (event.powerShot) {
-          this.particles.spawnShockwaveRing(this.ball.x, Math.max(0.5, this.ball.y * 0.5), this.ball.z, col, 6.5);
-        }
+        // Run unified impact pipeline so Mega Saves, Power Strike tracking & FX work identically for remote players!
+        this.handleBallImpactEffects(
+          event.strikerId,
+          event.strikerTeam,
+          {
+            powerShot: event.powerShot,
+            isPowerStrike: Boolean(event.isPowerStrike),
+            hitX: this.ball.x,
+            hitY: this.ball.y,
+            hitZ: this.ball.z,
+          },
+          preX,
+          preZ,
+          preVz,
+          nowPerf
+        );
       }
     } else if (event.kind === 'goal_fx') {
       const hex = TEAM_COLORS[event.scoringTeam].hex;
@@ -917,6 +1238,21 @@ export class SkycrashEngine {
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.95);
       this.lastGoalSpot.set(event.x, event.y, event.z);
       this.goalSlowMoUntilEpoch = this.epochNow() + 2000;
+      // Blast local craft playfully away from the goal explosion on non-hosts too!
+      const local = this.crafts.get(this.localPlayerId);
+      if (local && !this.isHost) {
+        const dx = local.x - event.x;
+        const dz = local.z - event.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        const push = Math.max(6, 30 - dist * 0.35);
+        local.vx += (dx / dist) * push;
+        local.vz += (dz / dist) * push;
+        local.vy = Math.max(local.vy, 7);
+      }
+    } else if (event.kind === 'zone_shift_fx') {
+      this.audio.playZoneShift();
+      this.particles.emitZoneCaptureBurst(event.x, 0.25, event.z, '#00F0FF');
+      this.showActionCallout('ZONE SHIFTED!', '#00F0FF', 'Sprint to the new Neon Zone!', 1850);
     } else if (event.kind === 'boost_pad_claim') {
       if (this.isHost && this.sharedMatchState && this.activeGameMode === 'skyball') {
         const pad = SKYBALL_BOOST_PADS.find((p) => p.id === event.padId);
@@ -957,9 +1293,16 @@ export class SkycrashEngine {
       }
     } else if (event.kind === 'eliminated') {
       const victimId = event.victimId || fromId;
-      this.recordEliminationVisual(victimId, event.killerId);
-      if (this.isHost && this.sharedMatchState) {
-        this.hostRegisterElimination(victimId, event.killerId);
+      if (this.activeGameMode === 'skyking') {
+        this.recordSkykingRingOutVisual(victimId, event.killerId);
+        if (this.isHost && this.sharedMatchState) {
+          this.hostRegisterSkykingRingOut(victimId, event.killerId, this.epochNow());
+        }
+      } else {
+        this.recordEliminationVisual(victimId, event.killerId);
+        if (this.isHost && this.sharedMatchState) {
+          this.hostRegisterElimination(victimId, event.killerId);
+        }
       }
     }
   }
@@ -1032,8 +1375,11 @@ export class SkycrashEngine {
     const hexSpawns = isSkyball ? null : this.arena.getSpawnPoints(orderedIds.length);
     const mapDef = getMapDefinition(this.activeMapId);
 
-    let cyanBotIdx = 0;
-    let orangeBotIdx = 0;
+    let cyanSlotIdx = 0;
+    let orangeSlotIdx = 0;
+    // Matches SkyballStadium.getKickoffSpawns slot order:
+    // Slot 0 = Center Striker, Slot 1 = Left Mid, Slot 2 = Dedicated Goalie [0, 44.5], Slot 3 = Right Mid, Slot 4 = Support Striker
+    const slotRoleOrder: SkyballBotRole[] = ['striker', 'midfielder', 'goalie', 'midfielder', 'striker', 'midfielder'];
 
     orderedIds.forEach((id, idx) => {
       const rawProfile = profileMap.get(id)!;
@@ -1053,10 +1399,12 @@ export class SkycrashEngine {
         profile.nickname,
         displayColor,
         Boolean(profile.isHost),
-        !isSkyball, // Show Smash % badge in SKYCRASH, clean team nametag in SKYBALL
+        !isSkyball, // Show Smash % badge in SKYCRASH/SKYKING, clean team nametag in SKYBALL
         mapDef.craftStyle
       );
-      rig.setNametagVisible(id !== this.localPlayerId);
+      rig.setNametagVisible(this.settings.showNametags && id !== this.localPlayerId);
+      rig.setEmissiveMultiplier(this.settings.emissiveIntensity);
+      rig.setUnderGlowEnabled(this.settings.rgbUnderglow);
       rig.updateVisuals({
         x: craft.x,
         y: craft.y,
@@ -1073,21 +1421,36 @@ export class SkycrashEngine {
         elapsed: 0,
       });
       this.scene.add(rig.root);
-      rig.setUnderGlowEnabled(this.quality !== 'low');
       this.rigs.set(id, rig);
 
+      const teamSlotIdx = isSkyball ? (team === 'cyan' ? cyanSlotIdx++ : orangeSlotIdx++) : 0;
       if (profile.isBot) {
         if (isSkyball) {
-          // Spread bots into 3 distinct tactical roles per team (Goalie, Striker, Midfielder)
-          const roleOrder: SkyballBotRole[] = ['goalie', 'striker', 'midfielder', 'striker', 'midfielder'];
-          const teamIdx = team === 'cyan' ? cyanBotIdx++ : orangeBotIdx++;
-          const role = roleOrder[teamIdx % roleOrder.length];
+          const role = slotRoleOrder[teamSlotIdx % slotRoleOrder.length];
           this.skyballBots.set(id, new SkyballBotBrain(role, (idx + 1) * 0.31));
         } else {
           this.bots.set(id, new BotBrain((idx + 1) * 0.37));
         }
       }
     });
+  }
+
+  private fillScratchCrafts(): CraftKinematics[] {
+    this.scratchCraftList.length = 0;
+    for (const c of this.crafts.values()) {
+      this.scratchCraftList.push(c);
+    }
+    return this.scratchCraftList;
+  }
+
+  private fillScratchTeamRecord(): Record<string, TeamId> {
+    for (const k in this.scratchTeamRecord) {
+      delete this.scratchTeamRecord[k];
+    }
+    for (const [tid, t] of this.teamById.entries()) {
+      this.scratchTeamRecord[tid] = t;
+    }
+    return this.scratchTeamRecord;
   }
 
   private resetSkyballPositionsForKickoff(): void {
@@ -1150,7 +1513,7 @@ export class SkycrashEngine {
     // Add newly spawned bespoke 3D power-up artifacts
     for (const orb of orbs) {
       if (this.orbVisuals.has(orb.id)) continue;
-      const vis = createPowerUpArtifact(orb);
+      const vis = createPowerUpArtifact(orb, this.settings.emissiveIntensity);
       this.scene.add(vis.group);
       this.orbVisuals.set(orb.id, vis);
     }
@@ -1204,14 +1567,15 @@ export class SkycrashEngine {
 
     const renderDt = inGoalSlowMo ? rawDt * 0.35 : rawDt;
     this.renderUpdate(renderDt, nowPerf, syncedEpoch);
-    if (this.quality === 'low') {
+    if (!this.settings.bloomEnabled) {
       // Skip post-processing entirely (tone mapping is applied by the renderer directly)
       this.renderer.render(this.scene, this.camera);
     } else {
       this.composer.render();
     }
 
-    if (nowPerf - this.lastHudEmit > (this.quality === 'high' ? 65 : 100)) {
+    const hudInterval = this.mode === 'lobby' ? 250 : this.quality === 'high' ? 65 : 100;
+    if (nowPerf - this.lastHudEmit > hudInterval) {
       this.lastHudEmit = nowPerf;
       this.emitHudNow();
     }
@@ -1224,6 +1588,11 @@ export class SkycrashEngine {
 
     if (this.activeGameMode === 'skyball') {
       this.fixedUpdateSkyball(dt, nowPerf, nowEpoch);
+      return;
+    }
+
+    if (this.activeGameMode === 'skyking') {
+      this.fixedUpdateSkyking(dt, nowPerf, nowEpoch);
       return;
     }
 
@@ -1302,11 +1671,19 @@ export class SkycrashEngine {
 
     // Step bots in Solo mode
     if (this.mode === 'solo') {
-      const allCrafts = Array.from(this.crafts.values());
+      const allCrafts = this.fillScratchCrafts();
+      const activeEvent = this.arenaEvents.getActiveEvent();
       for (const [id, brain] of this.bots.entries()) {
         const bot = this.crafts.get(id);
         if (!bot) continue;
-        const botInput = brain.computeInput(bot, allCrafts, this.activeOrbs, this.arena, nowPerf);
+        const botInput = brain.computeInput(
+          bot,
+          allCrafts,
+          this.activeOrbs,
+          this.arena,
+          nowPerf,
+          activeEvent
+        );
         if (allowControls && botInput.usePowerUp && bot.alive && bot.heldPowerUp) {
           this.activatePowerUp(bot, nowPerf);
         }
@@ -1360,7 +1737,7 @@ export class SkycrashEngine {
                   this.audio.playShieldActivate();
                 } else {
                   this.audio.playCollision(col.intensity);
-                  if (col.intensity > 1.12) {
+                  if (this.settings.hitStop && col.intensity > 1.12) {
                     this.hitStopUntilPerf = Math.max(this.hitStopUntilPerf, nowPerf + 40);
                   }
                 }
@@ -1439,7 +1816,7 @@ export class SkycrashEngine {
               this.audio.playShieldActivate();
             } else {
               this.audio.playCollision(col.intensity);
-              if (col.intensity > 1.12) {
+              if (this.settings.hitStop && col.intensity > 1.12) {
                 this.hitStopUntilPerf = Math.max(this.hitStopUntilPerf, nowPerf + 40);
               }
             }
@@ -1828,7 +2205,7 @@ export class SkycrashEngine {
     eliminatedOrder: string[],
     winsMap: Map<string, number>
   ): ScoreRow[] {
-    const allProfiles = Array.from(this.profiles.values());
+    const allProfiles = Array.from(this.profiles.values()).filter((p) => this.crafts.has(p.id));
     const total = allProfiles.length;
     const finalElapsed = Math.max(1, Math.round((this.epochNow() - this.matchStartEpoch) / 1000));
 
@@ -1857,6 +2234,28 @@ export class SkycrashEngine {
   private buildMvpHighlights(rows: ScoreRow[], gameMode: GameMode): MvpHighlight[] {
     if (rows.length === 0) return [];
     const highlights: MvpHighlight[] = [];
+
+    if (gameMode === 'skyking') {
+      const zoneKing = [...rows].sort((a, b) => b.saves - a.saves || a.placement - b.placement)[0];
+      if (zoneKing) {
+        highlights.push({
+          label: 'ZONE KING',
+          playerName: zoneKing.nickname,
+          playerColor: zoneKing.color,
+          statText: `${Math.round(zoneKing.saves)} PTS`,
+        });
+      }
+      const topKo = [...rows].sort((a, b) => b.knockouts - a.knockouts || a.placement - b.placement)[0];
+      if (topKo && topKo.knockouts > 0) {
+        highlights.push({
+          label: 'APEX BRAWLER',
+          playerName: topKo.nickname,
+          playerColor: topKo.color,
+          statText: `${topKo.knockouts} KO${topKo.knockouts === 1 ? '' : 's'}`,
+        });
+      }
+      return highlights;
+    }
 
     if (gameMode === 'skycrash') {
       const topKo = [...rows].sort((a, b) => b.knockouts - a.knockouts || a.placement - b.placement)[0];
@@ -2231,9 +2630,12 @@ export class SkycrashEngine {
           this.lastCountdownBeep = 0;
           this.audio.playCountdownBeep(true);
         }
-        this.phase = 'playing';
-        this.skyballClockAnchorEpoch = nowEpoch;
-        if (this.mode === 'multiplayer' && this.isHost && this.sharedMatchState) {
+        if (this.mode === 'solo') {
+          this.phase = 'playing';
+          this.skyballClockAnchorEpoch = nowEpoch;
+        } else if (this.mode === 'multiplayer' && this.isHost && this.sharedMatchState) {
+          this.phase = 'playing';
+          this.skyballClockAnchorEpoch = nowEpoch;
           this.publishHostState({
             ...this.sharedMatchState,
             phase: 'playing',
@@ -2304,9 +2706,10 @@ export class SkycrashEngine {
       );
     }
 
-    // 4. Solo mode: step 3-role soccer bots + boost pads + pairwise collisions + authoritative ball
+    // 4. Solo mode: step upgraded pro-tactical soccer bots + boost pads + pairwise collisions + authoritative ball
     if (this.mode === 'solo') {
-      const allCrafts = Array.from(this.crafts.values());
+      const allCrafts = this.fillScratchCrafts();
+      const teamRecord = this.fillScratchTeamRecord();
       for (const [id, brain] of this.skyballBots.entries()) {
         const bot = this.crafts.get(id);
         if (!bot) continue;
@@ -2318,7 +2721,9 @@ export class SkycrashEngine {
           this.activeOrbs,
           nowPerf,
           this.boostPadRespawns,
-          nowEpoch
+          nowEpoch,
+          allCrafts,
+          teamRecord
         );
         if (allowControls && botInput.usePowerUp && bot.heldPowerUp) {
           this.activatePowerUp(bot, nowPerf);
@@ -2384,6 +2789,7 @@ export class SkycrashEngine {
       // Sample remote players from interpolator
       for (const [id, craft] of this.crafts.entries()) {
         if (id === this.localPlayerId) continue;
+        if (this.livePlayerIds.size > 0 && !this.livePlayerIds.has(id)) continue;
         const sampled = this.interpolator.sample(id, nowPerf);
         if (sampled) {
           craft.x = sampled.x;
@@ -2410,7 +2816,7 @@ export class SkycrashEngine {
         this.checkSkyballBoostPads(localCraft, nowPerf, nowEpoch);
 
         for (const [otherId, other] of this.crafts.entries()) {
-          if (otherId === this.localPlayerId) continue;
+          if (otherId === this.localPlayerId || !other.alive) continue;
           const lastHit = this.lastLocalRemoteHitAt.get(otherId) ?? 0;
           if (nowPerf - lastHit <= 140) continue;
           const col = resolveCollisionOnVictim(localCraft, other, nowPerf);
@@ -2429,6 +2835,7 @@ export class SkycrashEngine {
           const myTeam = this.teamById.get(this.localPlayerId) ?? 'cyan';
           if (this.isHost) {
             for (const craft of this.crafts.values()) {
+              if (!craft.alive) continue;
               const team = this.teamById.get(craft.id) ?? 'cyan';
               const preVz = this.ball.vz;
               const preZ = this.ball.z;
@@ -2456,6 +2863,7 @@ export class SkycrashEngine {
                   iy: Number(hit.iy.toFixed(2)),
                   iz: Number(hit.iz.toFixed(2)),
                   powerShot: hit.powerShot,
+                  isPowerStrike: hit.isPowerStrike,
                 });
               }
             }
@@ -2600,7 +3008,9 @@ export class SkycrashEngine {
       this.showActionCallout('MEGA SAVE!', col, `${saverName} denied the shot!`, 1900);
     } else if (hit.isPowerStrike && strikerId === this.localPlayerId) {
       this.audio.playPowerStrike();
-      this.hitStopUntilPerf = Math.max(this.hitStopUntilPerf, nowPerf + 45);
+      if (this.settings.hitStop) {
+        this.hitStopUntilPerf = Math.max(this.hitStopUntilPerf, nowPerf + 45);
+      }
       this.showActionCallout('POWER STRIKE!', '#fbbf24', 'Supersonic Flip Shot!', 1400);
     } else if (strikerId === this.localPlayerId || hit.powerShot) {
       this.audio.playBallKick(hit.powerShot);
@@ -2830,7 +3240,7 @@ export class SkycrashEngine {
 
   private finishSkyballMatch(winTeam: TeamId): void {
     this.winningTeam = winTeam;
-    const allProfiles = Array.from(this.profiles.values());
+    const allProfiles = Array.from(this.profiles.values()).filter((p) => this.crafts.has(p.id));
     const winsMap =
       this.mode === 'solo'
         ? this.soloTotalWins
@@ -2896,6 +3306,662 @@ export class SkycrashEngine {
     this.emitHudNow();
   }
 
+  // ==================== SKYKING (NEON ZONE CONTROL / KING OF THE HILL) ====================
+
+  private getSkykingTimeRemainingMs(nowEpoch: number): number {
+    if (this.skykingClockAnchorEpoch <= 0) {
+      return Math.max(0, this.skykingClockMsRemaining);
+    }
+    return Math.max(0, this.skykingClockMsRemaining - (nowEpoch - this.skykingClockAnchorEpoch));
+  }
+
+  private respawnSkykingCraft(craft: CraftKinematics, nowPerf: number): void {
+    const intact = this.arena.getIntactTiles();
+    let sx = 0;
+    let sz = 0;
+    if (intact.length > 0) {
+      // Pick a safe mid-ring tile comfortably inside the perimeter and not directly on top of the active zone
+      const candidates = intact.filter((t) => {
+        const safeRing = t.ring <= Math.max(2, this.skykingArenaRings - 2);
+        const zDist = this.skykingZone ? Math.hypot(t.x - this.skykingZone.x, t.z - this.skykingZone.z) : 14;
+        return safeRing && zDist >= 9;
+      });
+      const pool = candidates.length > 0 ? candidates : intact;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      sx = pick.x;
+      sz = pick.z;
+    }
+
+    const faceX = this.skykingZone ? this.skykingZone.x : 0;
+    const faceZ = this.skykingZone ? this.skykingZone.z : 0;
+    craft.x = sx;
+    craft.y = CRAFT_HOVER_HEIGHT + 1.8;
+    craft.z = sz;
+    craft.vx = 0;
+    craft.vy = 0;
+    craft.vz = 0;
+    craft.yaw = Math.atan2(-(faceX - sx), -(faceZ - sz));
+    craft.pitch = 0;
+    craft.roll = 0;
+    craft.stamina = 100;
+    craft.damage = 0;
+    craft.knockbackUntil = 0;
+    craft.boosting = false;
+    craft.superBoostUntil = 0;
+    craft.heavyArmorUntil = 0;
+    craft.anchorUntil = 0;
+    craft.recoveryCooldownUntil = 0;
+    craft.heldPowerUp = null;
+    craft.alive = true;
+    craft.lastHitBy = null;
+    craft.lastHitAt = 0;
+    craft.shieldUntil = nowPerf + SKYKING_SPAWN_SHIELD_MS; // 1.8s cyber-respawn shield!
+    this.skykingRespawnAt.delete(craft.id);
+
+    if (craft.id === this.localPlayerId) {
+      this.localElimSent = false;
+      this.audio.playRespawnChime();
+      this.showActionCallout('REDEPLOYED!', '#00F0FF', '1.8s Spawn Shield Active', 1300);
+      this.snapCameraBehindLocal();
+    }
+    const col = this.profiles.get(craft.id)?.color ?? '#00F0FF';
+    this.particles.emitZoneCaptureBurst(sx, CRAFT_HOVER_HEIGHT, sz, col);
+  }
+
+  private handleSkykingLocalRingOut(
+    localCraft: CraftKinematics,
+    nowPerf: number,
+    nowEpoch: number
+  ): void {
+    if (this.localElimSent) return;
+    this.localElimSent = true;
+    this.audio.setBoostActive(false);
+
+    const killerId =
+      localCraft.lastHitBy && nowPerf - localCraft.lastHitAt <= HIT_ATTRIBUTION_WINDOW_MS
+        ? localCraft.lastHitBy
+        : null;
+
+    this.skykingRespawnAt.set(localCraft.id, nowEpoch + SKYKING_RESPAWN_MS);
+
+    if (this.mode === 'solo') {
+      this.hostRegisterSkykingRingOut(localCraft.id, killerId, nowEpoch);
+      this.recordSkykingRingOutVisual(localCraft.id, killerId);
+    } else {
+      this.recordSkykingRingOutVisual(localCraft.id, killerId);
+      if (this.isHost && this.sharedMatchState) {
+        this.hostRegisterSkykingRingOut(localCraft.id, killerId, nowEpoch);
+      } else {
+        this.callbacks.onSendEvent({
+          kind: 'eliminated',
+          victimId: localCraft.id,
+          killerId,
+        });
+      }
+    }
+  }
+
+  private recordSkykingRingOutVisual(victimId: string, killerId: string | null): void {
+    const victimProfile = this.profiles.get(victimId);
+    const killerProfile = killerId ? this.profiles.get(killerId) : null;
+    const victimCraft = this.crafts.get(victimId);
+    const wasRegicide = Boolean(victimId === this.skykingLeaderId && killerId && killerId !== victimId);
+
+    if (victimCraft) {
+      this.particles.emitEliminationBurst(
+        victimCraft.x,
+        Math.max(-10, victimCraft.y),
+        victimCraft.z,
+        victimProfile?.color ?? '#FF0055'
+      );
+    }
+    this.audio.playElimination();
+
+    if (victimProfile) {
+      this.killFeed = [
+        {
+          id: `sk-${victimId}-${Date.now()}`,
+          victimId,
+          victimName: victimProfile.nickname,
+          victimColor: victimProfile.color,
+          killerId,
+          killerName: killerProfile?.nickname ?? null,
+          killerColor: killerProfile?.color ?? null,
+          timestamp: Date.now(),
+          placement: 0,
+        },
+        ...this.killFeed,
+      ].slice(0, 5);
+
+      if (killerId === this.localPlayerId) {
+        this.showActionCallout(
+          wasRegicide ? 'REGICIDE! +18 PTS' : 'RING OUT! +12 PTS',
+          wasRegicide ? '#FCEE0A' : '#FF6B00',
+          `Knocked out ${victimProfile.nickname}!`,
+          1900
+        );
+      } else if (victimId === this.localPlayerId) {
+        this.showActionCallout(
+          'RESPAWNING...',
+          '#FF0055',
+          killerProfile ? `Eliminated by ${killerProfile.nickname}` : 'Fell into the sky chasm',
+          2100
+        );
+      }
+    }
+  }
+
+  private hostRegisterSkykingRingOut(
+    victimId: string,
+    killerId: string | null,
+    nowEpoch: number
+  ): void {
+    this.skykingRespawnAt.set(victimId, nowEpoch + SKYKING_RESPAWN_MS);
+    if (killerId && killerId !== victimId) {
+      this.killCounts.set(killerId, (this.killCounts.get(killerId) ?? 0) + 1);
+      const bonus = victimId === this.skykingLeaderId ? SKYKING_REGICIDE_BONUS : SKYKING_KO_BONUS;
+      const nextPts = Math.min(SKYKING_TARGET_POINTS, (this.skykingScores.get(killerId) ?? 0) + bonus);
+      this.skykingScores.set(killerId, nextPts);
+
+      if (nextPts >= SKYKING_TARGET_POINTS && this.phase === 'playing') {
+        this.finishSkykingMatch();
+        return;
+      }
+    }
+
+    if (this.mode === 'multiplayer' && this.isHost && this.sharedMatchState) {
+      this.publishSkykingSnapshot(nowEpoch);
+    }
+  }
+
+  private fixedUpdateSkyking(dt: number, nowPerf: number, nowEpoch: number): void {
+    // 1. Countdown 3-2-1 -> GO
+    if (this.phase === 'countdown') {
+      const remainingMs = this.matchStartEpoch - nowEpoch;
+      const countNum = Math.ceil(remainingMs / 1000);
+      if (countNum >= 1 && countNum <= 3 && countNum !== this.lastCountdownBeep) {
+        this.lastCountdownBeep = countNum;
+        this.audio.playCountdownBeep(false);
+      }
+      if (remainingMs <= 0) {
+        if (this.lastCountdownBeep !== 0) {
+          this.lastCountdownBeep = 0;
+          this.audio.playCountdownBeep(true);
+        }
+        if (this.mode === 'solo') {
+          this.phase = 'playing';
+          this.skykingClockAnchorEpoch = nowEpoch;
+          if (this.skykingZone) {
+            this.skykingZone.startedAtEpoch = nowEpoch;
+            this.skykingZone.rotatesAtEpoch = nowEpoch + SKYKING_ZONE_DURATION_MS;
+          }
+        } else if (this.mode === 'multiplayer' && this.isHost && this.sharedMatchState) {
+          this.phase = 'playing';
+          this.skykingClockAnchorEpoch = nowEpoch;
+          if (this.skykingZone) {
+            this.skykingZone.startedAtEpoch = nowEpoch;
+            this.skykingZone.rotatesAtEpoch = nowEpoch + SKYKING_ZONE_DURATION_MS;
+          }
+          this.publishSkykingSnapshot(nowEpoch, true);
+        }
+      }
+    }
+
+    const allowControls = this.phase === 'playing';
+    const localInput = this.input.sample();
+    const localCraft = this.crafts.get(this.localPlayerId);
+
+    // 2. Step local craft & check 2.5s cyber-respawn
+    if (localCraft) {
+      if (!localCraft.alive && this.phase === 'playing') {
+        const respawnAt = this.skykingRespawnAt.get(localCraft.id) ?? 0;
+        if (respawnAt > 0 && nowEpoch >= respawnAt) {
+          this.respawnSkykingCraft(localCraft, nowPerf);
+        }
+      }
+
+      if (allowControls && localInput.usePowerUp && localCraft.alive && localCraft.heldPowerUp) {
+        this.activatePowerUp(localCraft, nowPerf);
+      }
+
+      const wasOffEdge =
+        !this.arena.isSupported(localCraft.x, localCraft.z) ||
+        localCraft.y < CRAFT_HOVER_HEIGHT - 0.5;
+      const res = stepCraftKinematics(localCraft, localInput, this.arena, dt, nowPerf, allowControls);
+      if (res.recoveryTriggered) {
+        this.audio.playPowerUpPickup();
+        this.particles.emitPickupBurst(localCraft.x, localCraft.y + 0.1, localCraft.z, '#00F0FF');
+        this.particles.spawnShockwaveRing(localCraft.x, localCraft.y, localCraft.z, '#00F0FF', 4.2);
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+        if (wasOffEdge) {
+          this.showActionCallout('CLUTCH SAVE!', '#00F0FF', 'Emergency Thruster Recovery', 1650);
+        }
+      }
+
+      this.audio.setBoostActive(
+        allowControls && localCraft.alive && localCraft.boosting,
+        isSuperBoostActive(localCraft, nowPerf)
+      );
+
+      if (res.eliminatedNow) {
+        this.handleSkykingLocalRingOut(localCraft, nowPerf, nowEpoch);
+      }
+    }
+
+    // 3. Solo mode: smart zone-control bots, fast bot respawns, collisions & director
+    if (this.mode === 'solo') {
+      const allCrafts = this.fillScratchCrafts();
+      for (const [id, brain] of this.bots.entries()) {
+        const bot = this.crafts.get(id);
+        if (!bot) continue;
+        if (!bot.alive && this.phase === 'playing') {
+          const respawnAt = this.skykingRespawnAt.get(id) ?? 0;
+          if (respawnAt > 0 && nowEpoch >= respawnAt) {
+            this.respawnSkykingCraft(bot, nowPerf);
+          }
+          continue;
+        }
+        const botInput = brain.computeSkykingInput(
+          bot,
+          allCrafts,
+          this.activeOrbs,
+          this.arena,
+          this.skykingZone,
+          this.skykingLeaderId,
+          nowPerf,
+          nowEpoch,
+          this.skykingScores.get(id) ?? 0
+        );
+        if (allowControls && botInput.usePowerUp && bot.alive && bot.heldPowerUp) {
+          this.activatePowerUp(bot, nowPerf);
+        }
+        const res = stepCraftKinematics(bot, botInput, this.arena, dt, nowPerf, allowControls);
+        if (res.recoveryTriggered) {
+          this.particles.emitPickupBurst(bot.x, bot.y + 0.1, bot.z, '#00F0FF');
+        }
+        if (res.eliminatedNow) {
+          const killerId =
+            bot.lastHitBy && nowPerf - bot.lastHitAt <= HIT_ATTRIBUTION_WINDOW_MS
+              ? bot.lastHitBy
+              : null;
+          this.hostRegisterSkykingRingOut(bot.id, killerId, nowEpoch);
+          this.recordSkykingRingOutVisual(bot.id, killerId);
+        }
+      }
+
+      if (allowControls) {
+        for (let i = 0; i < allCrafts.length; i++) {
+          const a = allCrafts[i];
+          if (a.alive && isAnchorActive(a, nowPerf)) {
+            for (let j = 0; j < allCrafts.length; j++) {
+              if (i !== j) applyAnchorPull(allCrafts[j], a, dt, nowPerf);
+            }
+          }
+        }
+
+        for (let i = 0; i < allCrafts.length; i++) {
+          for (let j = i + 1; j < allCrafts.length; j++) {
+            const a = allCrafts[i];
+            const b = allCrafts[j];
+            const col = resolveSoloPairCollision(a, b, nowPerf, 0.96, 0.95);
+            if (col.occurred) {
+              const colorA = col.shieldClang
+                ? '#00FF9F'
+                : (this.profiles.get(a.id)?.color ?? '#00F0FF');
+              const colorB = this.profiles.get(b.id)?.color ?? '#FF6B00';
+              this.particles.emitCollisionSparks(col.midX, col.midY, col.midZ, colorA, colorB, col.intensity);
+              if (a.id === this.localPlayerId || b.id === this.localPlayerId) {
+                if (col.shieldClang) {
+                  this.audio.playShieldActivate();
+                } else {
+                  this.audio.playCollision(col.intensity);
+                  if (this.settings.hitStop && col.intensity > 1.12) {
+                    this.hitStopUntilPerf = Math.max(this.hitStopUntilPerf, nowPerf + 40);
+                  }
+                }
+                this.shakeTrauma = Math.min(1, this.shakeTrauma + col.intensity * 0.65);
+              }
+            }
+          }
+        }
+
+        for (const craft of allCrafts) {
+          if (!craft.alive || craft.heldPowerUp) continue;
+          this.checkPowerUpPickup(craft, nowPerf);
+        }
+      }
+
+      if (this.phase === 'playing') {
+        this.stepAuthoritativeSkykingDirector(dt, nowEpoch);
+      }
+    } else if (this.mode === 'multiplayer') {
+      // Sample remote players
+      for (const [id, craft] of this.crafts.entries()) {
+        if (id === this.localPlayerId) continue;
+        if (this.livePlayerIds.size > 0 && !this.livePlayerIds.has(id)) continue;
+        const sampled = this.interpolator.sample(id, nowPerf);
+        if (sampled) {
+          craft.x = sampled.x;
+          craft.y = sampled.y;
+          craft.z = sampled.z;
+          craft.vx = sampled.vx;
+          craft.vy = sampled.vy;
+          craft.vz = sampled.vz;
+          craft.yaw = sampled.yaw;
+          craft.pitch = sampled.pitch;
+          craft.roll = sampled.roll;
+          craft.boosting = sampled.boost;
+          craft.superBoostUntil = sampled.superBoost ? nowPerf + 200 : 0;
+          craft.shieldUntil = sampled.shield ? nowPerf + 200 : 0;
+          craft.heavyArmorUntil = sampled.heavyArmor ? nowPerf + 200 : 0;
+          craft.anchorUntil = sampled.anchor ? nowPerf + 200 : 0;
+          craft.alive = sampled.alive;
+          craft.damage = sampled.damage ?? craft.damage;
+        }
+      }
+
+      if (allowControls && localCraft && localCraft.alive) {
+        for (const [otherId, other] of this.crafts.entries()) {
+          if (otherId === this.localPlayerId || !other.alive) continue;
+          if (isAnchorActive(other, nowPerf)) {
+            applyAnchorPull(localCraft, other, dt, nowPerf);
+          }
+          const lastHit = this.lastLocalRemoteHitAt.get(otherId) ?? 0;
+          if (nowPerf - lastHit <= 120) continue;
+
+          const col = resolveCollisionOnVictim(localCraft, other, nowPerf, 0.96, 0.95);
+          if (col.occurred) {
+            this.lastLocalRemoteHitAt.set(otherId, nowPerf);
+            const shieldEvent = col.blockedByShield || col.reflectedByAttackerShield;
+            const colorA = shieldEvent
+              ? '#00FF9F'
+              : (this.profiles.get(this.localPlayerId)?.color ?? '#00F0FF');
+            const colorB = this.profiles.get(otherId)?.color ?? '#FF6B00';
+            this.particles.emitCollisionSparks(col.midX, col.midY, col.midZ, colorA, colorB, col.intensity);
+            if (shieldEvent) {
+              this.audio.playShieldActivate();
+            } else {
+              this.audio.playCollision(col.intensity);
+              if (this.settings.hitStop && col.intensity > 1.12) {
+                this.hitStopUntilPerf = Math.max(this.hitStopUntilPerf, nowPerf + 40);
+              }
+            }
+            if (!col.blockedByShield) {
+              this.shakeTrauma = Math.min(1, this.shakeTrauma + col.intensity * 0.65);
+            }
+          }
+        }
+
+        if (!localCraft.heldPowerUp) {
+          this.checkPowerUpPickup(localCraft, nowPerf);
+        }
+      }
+
+      // Broadcast 20 Hz pose
+      if (localCraft && nowPerf - this.lastPoseBroadcast >= POSE_BROADCAST_INTERVAL_MS) {
+        this.lastPoseBroadcast = nowPerf;
+        this.callbacks.onSendPose({
+          t: nowEpoch,
+          x: Number(localCraft.x.toFixed(3)),
+          y: Number(localCraft.y.toFixed(3)),
+          z: Number(localCraft.z.toFixed(3)),
+          vx: Number(localCraft.vx.toFixed(2)),
+          vy: Number(localCraft.vy.toFixed(2)),
+          vz: Number(localCraft.vz.toFixed(2)),
+          yaw: Number(localCraft.yaw.toFixed(3)),
+          pitch: Number(localCraft.pitch.toFixed(3)),
+          roll: Number(localCraft.roll.toFixed(3)),
+          boost: localCraft.boosting,
+          superBoost: isSuperBoostActive(localCraft, nowPerf),
+          shield: isShieldActive(localCraft, nowPerf),
+          heavyArmor: isHeavyArmorActive(localCraft, nowPerf),
+          anchor: isAnchorActive(localCraft, nowPerf),
+          alive: localCraft.alive,
+          damage: Math.round(localCraft.damage),
+        });
+      }
+
+      if (this.isHost && this.phase === 'playing' && this.sharedMatchState) {
+        this.stepAuthoritativeSkykingDirector(dt, nowEpoch);
+      }
+    }
+  }
+
+  private stepAuthoritativeSkykingDirector(dt: number, nowEpoch: number): void {
+    if (!this.skykingZone) return;
+    let forcePublish = false;
+
+    // 1. Check which living, on-deck pilots are inside the active Neon Capture Zone
+    const insideIds: string[] = [];
+    for (const craft of this.crafts.values()) {
+      if (!craft.alive || craft.y < -1.0) continue;
+      if (this.mode === 'multiplayer' && this.livePlayerIds.size > 0 && !this.livePlayerIds.has(craft.id)) {
+        continue;
+      }
+      const d = Math.hypot(craft.x - this.skykingZone.x, craft.z - this.skykingZone.z);
+      if (d <= this.skykingZone.radius) {
+        insideIds.push(craft.id);
+      }
+    }
+
+    if (insideIds.length === 1) {
+      const holderId = insideIds[0];
+      if (this.skykingZone.holderId !== holderId || this.skykingZone.contested) {
+        forcePublish = true;
+        if (holderId !== this.lastZoneHolderId && holderId === this.localPlayerId) {
+          this.audio.playZoneCapture();
+          this.showActionCallout('ZONE CAPTURED!', '#00F0FF', 'Hold the Neon Zone to score!', 1550);
+        }
+      }
+      this.skykingZone.holderId = holderId;
+      this.lastZoneHolderId = holderId;
+      this.skykingZone.contested = false;
+      const nextPts = Math.min(
+        SKYKING_TARGET_POINTS,
+        (this.skykingScores.get(holderId) ?? 0) + SKYKING_SOLO_PTS_PER_SEC * dt
+      );
+      this.skykingScores.set(holderId, nextPts);
+    } else if (insideIds.length >= 2) {
+      if (!this.skykingZone.contested) forcePublish = true;
+      this.skykingZone.holderId = null;
+      this.lastZoneHolderId = null;
+      this.skykingZone.contested = true;
+      for (const uid of insideIds) {
+        const nextPts = Math.min(
+          SKYKING_TARGET_POINTS,
+          (this.skykingScores.get(uid) ?? 0) + SKYKING_CONTESTED_PTS_PER_SEC * dt
+        );
+        this.skykingScores.set(uid, nextPts);
+      }
+    } else {
+      if (this.skykingZone.holderId !== null || this.skykingZone.contested) {
+        forcePublish = true;
+      }
+      this.skykingZone.holderId = null;
+      this.lastZoneHolderId = null;
+      this.skykingZone.contested = false;
+    }
+
+    // 2. Recompute #1 Crown Leader
+    let topId: string | null = null;
+    let topScore = 0;
+    for (const [uid, pts] of this.skykingScores.entries()) {
+      if (pts > topScore) {
+        topScore = pts;
+        topId = uid;
+      }
+    }
+    if (topId !== this.skykingLeaderId) {
+      this.skykingLeaderId = topId;
+      if (topId && topId !== this.lastCrownLeaderId && topScore >= 8) {
+        const leaderName = this.profiles.get(topId)?.nickname ?? 'Pilot';
+        if (topId === this.localPlayerId) {
+          this.audio.playZoneCapture();
+          this.showActionCallout('CROWN CLAIMED!', '#FCEE0A', 'Defend your #1 lead!', 1750);
+        } else {
+          this.showActionCallout('NEW CROWN LEADER!', '#FCEE0A', `${leaderName} took #1!`, 1650);
+        }
+      }
+      this.lastCrownLeaderId = topId;
+      forcePublish = true;
+    }
+
+    // 3. Check 100-Point Victory or 3:00 Timer Expiry
+    if (topScore >= SKYKING_TARGET_POINTS || this.getSkykingTimeRemainingMs(nowEpoch) <= 0) {
+      this.finishSkykingMatch();
+      return;
+    }
+
+    // 4. Rotate Neon Capture Zone every 20s!
+    if (nowEpoch >= this.skykingZone.rotatesAtEpoch) {
+      const nx = this.skykingZone.nextX;
+      const nz = this.skykingZone.nextZ;
+      const after = pickNextZoneCenter(this.skykingArenaRings, nx, nz);
+      this.skykingZone = {
+        x: nx,
+        z: nz,
+        radius: SKYKING_ZONE_RADIUS,
+        startedAtEpoch: nowEpoch,
+        rotatesAtEpoch: nowEpoch + SKYKING_ZONE_DURATION_MS,
+        nextX: after.x,
+        nextZ: after.z,
+        holderId: null,
+        contested: false,
+      };
+      this.lastZoneHolderId = null;
+      this.audio.playZoneShift();
+      this.particles.emitZoneCaptureBurst(nx, 0.25, nz, '#00F0FF');
+      this.showActionCallout('ZONE SHIFTED!', '#00F0FF', 'Sprint to the new Neon Zone!', 1850);
+      if (this.mode === 'multiplayer') {
+        this.callbacks.onSendEvent({ kind: 'zone_shift_fx', x: nx, z: nz });
+      }
+      forcePublish = true;
+    }
+
+    // 5. Player-Count Scaled Power-Up Spawner for SKYKING
+    const skScaling = computeSkykingScaling(this.crafts.size);
+    if (nowEpoch >= this.nextPowerUpAtEpoch && this.activeOrbs.length < skScaling.maxActivePowerUps) {
+      this.nextPowerUpAtEpoch = nowEpoch + skScaling.powerUpIntervalMs;
+      const lowRatio = this.activeOrbs.length < Math.ceil(skScaling.maxActivePowerUps * 0.55);
+      const burstTarget = lowRatio ? skScaling.spawnBurst : 1;
+      const spawned = this.createRandomPowerUpOrbs(
+        nowEpoch,
+        Math.min(burstTarget, skScaling.maxActivePowerUps - this.activeOrbs.length),
+        this.activeOrbs
+      );
+      if (spawned.length > 0) {
+        const nextOrbs = [...this.activeOrbs, ...spawned];
+        this.syncOrbVisuals(nextOrbs);
+        if (this.mode === 'multiplayer' && this.sharedMatchState) {
+          this.sharedMatchState = { ...this.sharedMatchState, powerUps: nextOrbs };
+        }
+        forcePublish = true;
+      }
+    }
+
+    // 6. Publish throttled host snapshot (every 250ms or immediately on state transition)
+    if (
+      this.mode === 'multiplayer' &&
+      this.isHost &&
+      this.sharedMatchState &&
+      (forcePublish || nowEpoch - this.lastSkykingPublishAt >= 250)
+    ) {
+      this.publishSkykingSnapshot(nowEpoch);
+    }
+  }
+
+  private publishSkykingSnapshot(nowEpoch: number, setPlayingPhase = false): void {
+    if (!this.sharedMatchState) return;
+    this.lastSkykingPublishAt = nowEpoch;
+    const scoresObj: Record<string, number> = {};
+    for (const [uid, pts] of this.skykingScores.entries()) {
+      scoresObj[uid] = Number(pts.toFixed(1));
+    }
+    const killsObj: Record<string, number> = {};
+    for (const [uid, k] of this.killCounts.entries()) {
+      killsObj[uid] = k;
+    }
+    const respawnsObj: Record<string, number> = {};
+    for (const [uid, ts] of this.skykingRespawnAt.entries()) {
+      if (ts > nowEpoch) respawnsObj[uid] = ts;
+    }
+
+    this.publishHostState({
+      ...this.sharedMatchState,
+      phase: setPlayingPhase ? 'playing' : this.sharedMatchState.phase,
+      killCounts: killsObj,
+      powerUps: this.activeOrbs,
+      skykingZone: this.skykingZone ? { ...this.skykingZone } : null,
+      skykingScores: scoresObj,
+      skykingLeaderId: this.skykingLeaderId,
+      skykingClockMsRemaining: this.skykingClockMsRemaining,
+      skykingClockAnchorEpoch: this.skykingClockAnchorEpoch,
+      skykingRespawnAt: respawnsObj,
+    });
+  }
+
+  private finishSkykingMatch(): void {
+    const allProfiles = Array.from(this.profiles.values()).filter((p) => this.crafts.has(p.id));
+    const winsMap =
+      this.mode === 'solo'
+        ? this.soloTotalWins
+        : new Map(Object.entries(this.sharedMatchState?.totalWins ?? {}));
+
+    const sorted = [...allProfiles].sort((a, b) => {
+      const pa = this.skykingScores.get(a.id) ?? 0;
+      const pb = this.skykingScores.get(b.id) ?? 0;
+      if (Math.abs(pb - pa) > 0.01) return pb - pa;
+      return (this.killCounts.get(b.id) ?? 0) - (this.killCounts.get(a.id) ?? 0);
+    });
+
+    const winnerId = sorted[0]?.id ?? null;
+    if (winnerId) {
+      winsMap.set(winnerId, (winsMap.get(winnerId) ?? 0) + 1);
+    }
+
+    const rows: ScoreRow[] = sorted.map((p, idx) => ({
+      id: p.id,
+      nickname: p.nickname,
+      color: p.color,
+      isBot: p.isBot,
+      placement: idx + 1,
+      knockouts: this.killCounts.get(p.id) ?? 0,
+      saves: Math.round(this.skykingScores.get(p.id) ?? 0), // Zone Points stored cleanly in saves slot for SKYKING
+      survivalSec: 0,
+      totalWins: winsMap.get(p.id) ?? 0,
+      alive: idx === 0,
+    }));
+
+    this.winnerId = winnerId;
+    this.scoreboard = rows;
+    this.mvpHighlights = this.buildMvpHighlights(rows, 'skyking');
+    this.phase = 'gameover';
+    this.audio.setBoostActive(false);
+    this.audio.playVictory();
+
+    if (this.mode === 'multiplayer' && this.sharedMatchState) {
+      const nextWins: Record<string, number> = {};
+      for (const [k, v] of winsMap.entries()) nextWins[k] = v;
+      const nextKills: Record<string, number> = {};
+      for (const [k, v] of this.killCounts.entries()) nextKills[k] = v;
+      const scoresObj: Record<string, number> = {};
+      for (const [k, v] of this.skykingScores.entries()) scoresObj[k] = Math.round(v);
+      this.publishHostState({
+        ...this.sharedMatchState,
+        phase: 'gameover',
+        winnerId,
+        killCounts: nextKills,
+        totalWins: nextWins,
+        scoreboard: rows,
+        mvpHighlights: this.mvpHighlights,
+        skykingScores: scoresObj,
+        skykingLeaderId: winnerId,
+        skykingZone: this.skykingZone ? { ...this.skykingZone } : null,
+      });
+    }
+    this.emitHudNow();
+  }
+
   private renderUpdate(dt: number, nowPerf: number, nowEpoch: number): void {
     this.skybox.update(dt, this.elapsedSec);
     if (this.activeGameMode === 'skyball' && this.mode !== 'lobby') {
@@ -2915,6 +3981,12 @@ export class SkycrashEngine {
     } else {
       this.arena.update(dt, nowEpoch, this.elapsedSec);
       this.arenaEvents.update(dt, this.elapsedSec, nowEpoch);
+      if (this.activeGameMode === 'skyking' && this.mode !== 'lobby') {
+        const holderColor = this.skykingZone?.holderId
+          ? this.profiles.get(this.skykingZone.holderId)?.color
+          : undefined;
+        this.skykingZoneVisual.update(this.elapsedSec, this.skykingZone, nowEpoch, holderColor);
+      }
     }
     this.particles.update(dt);
 
@@ -2955,7 +4027,7 @@ export class SkycrashEngine {
       return;
     }
 
-    // Update craft 3D rigs & RGB thruster particle trails
+    // Update craft 3D rigs, SKYKING Leader Cyber Crown & RGB thruster particle trails
     for (const [id, craft] of this.crafts.entries()) {
       const rig = this.rigs.get(id);
       if (!rig) continue;
@@ -2965,6 +4037,12 @@ export class SkycrashEngine {
       const heavyArmor = isHeavyArmorActive(craft, nowPerf);
       const anchor = isAnchorActive(craft, nowPerf);
       rig.setDamage(craft.damage);
+      rig.setCrownVisible(
+        this.activeGameMode === 'skyking' &&
+          this.skykingLeaderId === id &&
+          craft.alive &&
+          (this.skykingScores.get(id) ?? 0) > 0
+      );
       rig.updateVisuals({
         x: craft.x,
         y: craft.y,
@@ -3073,7 +4151,7 @@ export class SkycrashEngine {
 
       targetFov = baseFov + (superBoost ? 15 : local.boosting ? 10 : 0);
     } else {
-      // Overhead spectator camera (wide orbit or smoothly following a live player)
+      // Overhead spectator / respawn camera
       const target = this.spectateTargetId ? this.crafts.get(this.spectateTargetId) : null;
       if (target && target.alive) {
         const bx = Math.sin(target.yaw);
@@ -3086,9 +4164,17 @@ export class SkycrashEngine {
         const orbitR =
           this.activeGameMode === 'skyball'
             ? 62
-            : 26 + this.skycrashScaling.arenaRings * 2.8;
+            : 26 +
+              (this.activeGameMode === 'skyking'
+                ? this.skykingArenaRings
+                : this.skycrashScaling.arenaRings) *
+                2.8;
         desiredPos.set(Math.cos(orbitAngle) * orbitR, 36, Math.sin(orbitAngle) * orbitR);
-        desiredLook.set(0, this.activeGameMode === 'skyball' ? 1.5 : -0.5, 0);
+        desiredLook.set(
+          this.activeGameMode === 'skyking' && this.skykingZone ? this.skykingZone.x * 0.4 : 0,
+          this.activeGameMode === 'skyball' ? 1.5 : -0.5,
+          this.activeGameMode === 'skyking' && this.skykingZone ? this.skykingZone.z * 0.4 : 0
+        );
       }
       targetFov = baseFov - 2;
     }
@@ -3106,16 +4192,18 @@ export class SkycrashEngine {
 
     this.camera.position.copy(this.camPos);
     if (this.shakeTrauma > 0.005) {
-      const shakeAmt = this.shakeTrauma * this.shakeTrauma * 0.85;
-      this.camera.position.x += (Math.random() - 0.5) * shakeAmt;
-      this.camera.position.y += (Math.random() - 0.5) * shakeAmt;
-      this.camera.position.z += (Math.random() - 0.5) * shakeAmt;
+      const shakeAmt = this.shakeTrauma * this.shakeTrauma * 0.85 * this.settings.cameraShake;
+      if (shakeAmt > 0.0005) {
+        this.camera.position.x += (Math.random() - 0.5) * shakeAmt;
+        this.camera.position.y += (Math.random() - 0.5) * shakeAmt;
+        this.camera.position.z += (Math.random() - 0.5) * shakeAmt;
+      }
       this.shakeTrauma = Math.max(0, this.shakeTrauma - 2.3 * dt);
     }
 
     this.camera.lookAt(this.camLook);
 
-    // Compute Off-Screen Directional Ball Arrow for SKYBALL (especially helpful in Car-Cam!)
+    // Compute Off-Screen Directional Indicator for SKYBALL (Ball) & SKYKING (Active Neon Zone)
     if (this.activeGameMode === 'skyball' && this.phase === 'playing' && local && local.alive) {
       this.camera.updateMatrixWorld();
       this.scratchProj.set(this.ball.x, this.ball.y, this.ball.z).project(this.camera);
@@ -3126,9 +4214,32 @@ export class SkycrashEngine {
       const dist = Math.round(Math.hypot(this.ball.x - local.x, this.ball.z - local.z));
       this.ballIndicator = {
         visible: offScreen,
-        angleRad: Math.atan2(-sy, sx), // screen space (+Y is down in CSS)
+        angleRad: Math.atan2(-sy, sx),
         distance: dist,
       };
+    } else if (
+      this.activeGameMode === 'skyking' &&
+      this.phase === 'playing' &&
+      local &&
+      local.alive &&
+      this.skykingZone
+    ) {
+      const dist = Math.hypot(this.skykingZone.x - local.x, this.skykingZone.z - local.z);
+      if (dist <= this.skykingZone.radius) {
+        this.ballIndicator = { visible: false, angleRad: 0, distance: 0 };
+      } else {
+        this.camera.updateMatrixWorld();
+        this.scratchProj.set(this.skykingZone.x, 2.2, this.skykingZone.z).project(this.camera);
+        const behind = this.scratchProj.z > 1.0;
+        const sx = behind ? -this.scratchProj.x : this.scratchProj.x;
+        const sy = behind ? -this.scratchProj.y : this.scratchProj.y;
+        const offScreen = behind || Math.abs(sx) > 0.84 || Math.abs(sy) > 0.82;
+        this.ballIndicator = {
+          visible: offScreen,
+          angleRad: Math.atan2(-sy, sx),
+          distance: Math.round(dist),
+        };
+      }
     } else {
       this.ballIndicator = { visible: false, angleRad: 0, distance: 0 };
     }
@@ -3180,6 +4291,36 @@ export class SkycrashEngine {
     const localDmg = local ? Math.round(local.damage) : 0;
     const specDmg = specCraft ? Math.round(specCraft.damage) : 0;
 
+    // Build SKYKING top-3 live leaderboard (active participants only) & local zone telemetry
+    const skykingLeaders: SkykingLeaderEntry[] =
+      this.activeGameMode === 'skyking'
+        ? Array.from(this.profiles.values())
+            .filter((p) => this.crafts.has(p.id))
+            .map((p) => ({
+              id: p.id,
+              nickname: p.nickname,
+              color: p.color,
+              points: Math.min(SKYKING_TARGET_POINTS, Math.floor(this.skykingScores.get(p.id) ?? 0)),
+            }))
+            .sort((a, b) => b.points - a.points)
+            .slice(0, 3)
+        : [];
+
+    const skykingInZone = Boolean(
+      this.activeGameMode === 'skyking' &&
+        local &&
+        local.alive &&
+        local.y >= -1.0 &&
+        this.skykingZone &&
+        Math.hypot(local.x - this.skykingZone.x, local.z - this.skykingZone.z) <=
+          this.skykingZone.radius
+    );
+    const localRespawnAt = this.skykingRespawnAt.get(this.localPlayerId) ?? 0;
+    const skykingRespawnIn =
+      this.activeGameMode === 'skyking' && local && !local.alive && localRespawnAt > nowEpoch
+        ? Math.max(0, (localRespawnAt - nowEpoch) / 1000)
+        : 0;
+
     const snapshot: HudSnapshot = {
       gameMode: this.activeGameMode,
       phase: this.phase,
@@ -3224,7 +4365,10 @@ export class SkycrashEngine {
       activeArenaEventLabel: activeEvtMeta ? activeEvtMeta.label : null,
       activeArenaEventColor: activeEvtMeta ? activeEvtMeta.color : null,
       arenaTierLabel: this.skycrashScaling.tierLabel,
-      startingArenaRings: this.skycrashScaling.arenaRings,
+      startingArenaRings:
+        this.activeGameMode === 'skyking'
+          ? this.skykingArenaRings
+          : this.skycrashScaling.arenaRings,
       currentRingRadius: this.currentShrinkRing,
       killFeed: this.killFeed,
       elapsedSeconds:
@@ -3238,6 +4382,19 @@ export class SkycrashEngine {
       goalBanner: activeGoalBanner,
       actionCallout: activeCallout,
       winningTeam: this.winningTeam,
+      skykingTimeRemaining: Math.ceil(this.getSkykingTimeRemainingMs(nowEpoch) / 1000),
+      skykingZoneShiftIn: this.skykingZone
+        ? Math.max(0, Math.ceil((this.skykingZone.rotatesAtEpoch - nowEpoch) / 1000))
+        : 0,
+      skykingTargetPoints: SKYKING_TARGET_POINTS,
+      skykingLocalPoints: Math.min(
+        SKYKING_TARGET_POINTS,
+        Math.floor(this.skykingScores.get(this.localPlayerId) ?? 0)
+      ),
+      skykingInZone,
+      skykingZoneContested: Boolean(this.skykingZone?.contested),
+      skykingRespawnIn,
+      skykingLeaders,
       fps: this.currentFps,
       winnerId: this.winnerId,
       winnerName:
@@ -3268,8 +4425,11 @@ export class SkycrashEngine {
     this.arenaEvents.dispose();
     this.stadium.dispose();
     this.ballVisual.dispose();
+    this.skykingZoneVisual.dispose();
     this.skybox.dispose();
     this.particles.dispose();
+    this.bloomPass.dispose();
+    this.outputPass.dispose();
     this.composer.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {

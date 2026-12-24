@@ -112,6 +112,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const heldMeta = hud.heldPowerUp ? POWERUP_META[hud.heldPowerUp] : null;
   const isSkyball = hud.gameMode === 'skyball';
   const canFlipTap = isSkyball && !heldMeta && hud.flipReady;
+  const canEdgeSaveTap = !isSkyball && !heldMeta && hud.recoveryReady;
   const stamina = Math.max(0, Math.min(100, hud.stamina));
   const superBoost = hud.superBoostRemaining > 0;
   const noContextMenu = (e: React.SyntheticEvent) => e.preventDefault();
@@ -178,15 +179,15 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           bottom: 'max(1.25rem, env(safe-area-inset-bottom))',
         }}
       >
-        {/* Power-Up / Quick-Flip button */}
+        {/* Power-Up / Quick-Flip / Edge-Save button */}
         <button
           type="button"
-          aria-label={heldMeta ? 'Use power-up' : 'Quick flip'}
-          disabled={!heldMeta && !canFlipTap}
+          aria-label={heldMeta ? 'Use power-up' : isSkyball ? 'Quick flip' : 'Edge save'}
+          disabled={!heldMeta && !canFlipTap && !canEdgeSaveTap}
           onPointerDown={(e) => {
             e.preventDefault();
             if (heldMeta) onPowerUp();
-            else if (canFlipTap) onQuickFlip();
+            else if (canFlipTap || canEdgeSaveTap) onQuickFlip();
           }}
           onContextMenu={noContextMenu}
           className="pointer-events-auto mb-16 flex h-[76px] w-[76px] flex-col items-center justify-center gap-0.5 rounded-full border-2 text-[10px] font-black tracking-wider uppercase backdrop-blur-md transition active:scale-90"
@@ -196,18 +197,30 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               ? heldMeta.color
               : canFlipTap
                 ? '#FCEE0A'
-                : 'rgba(0,240,255,0.22)',
+                : canEdgeSaveTap
+                  ? '#00F0FF'
+                  : 'rgba(0,240,255,0.22)',
             backgroundColor: heldMeta
               ? `${heldMeta.color}33`
               : canFlipTap
                 ? 'rgba(252,238,10,0.22)'
-                : 'rgba(7,7,13,0.72)',
-            color: heldMeta ? heldMeta.color : canFlipTap ? '#FCEE0A' : 'rgba(255,255,255,0.35)',
+                : canEdgeSaveTap
+                  ? 'rgba(0,240,255,0.18)'
+                  : 'rgba(7,7,13,0.72)',
+            color: heldMeta
+              ? heldMeta.color
+              : canFlipTap
+                ? '#FCEE0A'
+                : canEdgeSaveTap
+                  ? '#00F0FF'
+                  : 'rgba(255,255,255,0.38)',
             boxShadow: heldMeta
               ? `0 0 24px ${heldMeta.color}77`
               : canFlipTap
                 ? '0 0 22px rgba(252,238,10,0.5)'
-                : 'none',
+                : canEdgeSaveTap
+                  ? '0 0 20px rgba(0,240,255,0.42)'
+                  : 'none',
           }}
         >
           {hud.heldPowerUp && heldMeta ? (
@@ -217,10 +230,20 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             </>
           ) : isSkyball ? (
             <span className="px-1 text-center leading-tight font-black">
-              {hud.flipReady ? 'FLIP!' : 'FLIP'}
+              {hud.flipReady
+                ? 'FLIP!'
+                : hud.flipCooldownRemaining > 0
+                  ? `${hud.flipCooldownRemaining.toFixed(1)}s`
+                  : 'FLIP'}
             </span>
           ) : (
-            <span className="px-1 text-center leading-tight">EMPTY</span>
+            <span className="px-1 text-center leading-tight font-black">
+              {hud.recoveryReady
+                ? 'SAVE!'
+                : hud.recoveryCooldownRemaining > 0
+                  ? `SAVE\n${hud.recoveryCooldownRemaining.toFixed(1)}s`
+                  : 'LOW\nFUEL'}
+            </span>
           )}
         </button>
 

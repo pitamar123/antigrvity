@@ -136,6 +136,7 @@ export class SkyballVisual {
   private rgbScratchB = new THREE.Color();
   private geos: THREE.BufferGeometry[] = [];
   private mats: THREE.Material[] = [];
+  private emissiveMultiplier = 1.0;
 
   constructor(scene: THREE.Scene) {
     this.ballTex = createEnergyBallTexture();
@@ -220,6 +221,10 @@ export class SkyballVisual {
     return m;
   }
 
+  public setEmissiveMultiplier(mult: number): void {
+    this.emissiveMultiplier = Math.max(0.35, Math.min(2.0, mult));
+  }
+
   public setVisible(visible: boolean): void {
     this.group.visible = visible;
   }
@@ -256,7 +261,8 @@ export class SkyballVisual {
 
     const speed = Math.hypot(ball.vx, ball.vy, ball.vz);
     const pulse = 0.86 + 0.18 * Math.sin(elapsedSec * 6.0);
-    this.shellMat.emissiveIntensity = (0.55 + Math.min(1.25, speed / 28)) * pulse;
+    this.shellMat.emissiveIntensity =
+      (0.55 + Math.min(1.25, speed / 28)) * pulse * this.emissiveMultiplier;
 
     this.glowRingA.rotation.y = elapsedSec * 2.6;
     this.glowRingA.rotation.x = Math.sin(elapsedSec * 1.8) * 0.48;
@@ -413,7 +419,10 @@ export function stepBallPhysics(ball: BallState, dt: number): BallStepResult {
   // End walls (+/- Z) with open goal mouths
   const inGoalMouthX = Math.abs(ball.x) < SKYBALL_GOAL_HALF_W - SKYBALL_BALL_RADIUS * 0.4;
   const inGoalMouthY = ball.y < SKYBALL_GOAL_HEIGHT - SKYBALL_BALL_RADIUS * 0.3;
-  const inGoalMouth = inGoalMouthX && inGoalMouthY;
+  const insideGoalPocket =
+    Math.abs(ball.z) > SKYBALL_HALF_L - SKYBALL_BALL_RADIUS * 0.4 &&
+    Math.abs(ball.x) < SKYBALL_GOAL_HALF_W;
+  const inGoalMouth = (inGoalMouthX && inGoalMouthY) || insideGoalPocket;
 
   const maxZ = SKYBALL_HALF_L - SKYBALL_BALL_RADIUS;
   let scoredBy: TeamId | null = null;
@@ -435,6 +444,7 @@ export function stepBallPhysics(ball: BallState, dt: number): BallStepResult {
     }
   } else {
     const goalSideMax = SKYBALL_GOAL_HALF_W - SKYBALL_BALL_RADIUS;
+    const goalRoofMax = SKYBALL_GOAL_HEIGHT - SKYBALL_BALL_RADIUS;
     if (Math.abs(ball.z) > SKYBALL_HALF_L - SKYBALL_BALL_RADIUS * 0.5) {
       if (ball.x > goalSideMax) {
         ball.x = goalSideMax;
@@ -442,6 +452,10 @@ export function stepBallPhysics(ball: BallState, dt: number): BallStepResult {
       } else if (ball.x < -goalSideMax) {
         ball.x = -goalSideMax;
         if (ball.vx < 0) ball.vx = -ball.vx * 0.7;
+      }
+      if (ball.y > goalRoofMax) {
+        ball.y = goalRoofMax;
+        if (ball.vy > 0) ball.vy = -ball.vy * 0.65;
       }
     }
     const backNetZ = SKYBALL_HALF_L + SKYBALL_GOAL_DEPTH - SKYBALL_BALL_RADIUS;
@@ -746,14 +760,37 @@ export function stepSkyballCraft(
   }
 
   const maxZ = SKYBALL_HALF_L - CRAFT_RADIUS;
-  const inGoalX = Math.abs(craft.x) < SKYBALL_GOAL_HALF_W - CRAFT_RADIUS;
-  const limitZ = inGoalX ? SKYBALL_HALF_L + SKYBALL_GOAL_DEPTH - CRAFT_RADIUS - 0.5 : maxZ;
-  if (craft.z > limitZ) {
-    craft.z = limitZ;
-    if (craft.vz > 0) craft.vz = -craft.vz * 0.45;
-  } else if (craft.z < -limitZ) {
-    craft.z = -limitZ;
-    if (craft.vz < 0) craft.vz = -craft.vz * 0.45;
+  const goalSideLimitX = SKYBALL_GOAL_HALF_W - CRAFT_RADIUS;
+  const backLimitZ = SKYBALL_HALF_L + SKYBALL_GOAL_DEPTH - CRAFT_RADIUS - 0.5;
+  const insideGoalPocket =
+    Math.abs(craft.z) > SKYBALL_HALF_L - 0.15 && Math.abs(craft.x) < SKYBALL_GOAL_HALF_W;
+
+  if (insideGoalPocket) {
+    // Clamp smoothly against inner goal side nets & back wall — never teleport out to maxZ!
+    if (craft.x > goalSideLimitX) {
+      craft.x = goalSideLimitX;
+      if (craft.vx > 0) craft.vx = -craft.vx * 0.45;
+    } else if (craft.x < -goalSideLimitX) {
+      craft.x = -goalSideLimitX;
+      if (craft.vx < 0) craft.vx = -craft.vx * 0.45;
+    }
+    if (craft.z > backLimitZ) {
+      craft.z = backLimitZ;
+      if (craft.vz > 0) craft.vz = -craft.vz * 0.45;
+    } else if (craft.z < -backLimitZ) {
+      craft.z = -backLimitZ;
+      if (craft.vz < 0) craft.vz = -craft.vz * 0.45;
+    }
+  } else {
+    const inGoalX = Math.abs(craft.x) < goalSideLimitX;
+    const limitZ = inGoalX ? backLimitZ : maxZ;
+    if (craft.z > limitZ) {
+      craft.z = limitZ;
+      if (craft.vz > 0) craft.vz = -craft.vz * 0.45;
+    } else if (craft.z < -limitZ) {
+      craft.z = -limitZ;
+      if (craft.vz < 0) craft.vz = -craft.vz * 0.45;
+    }
   }
 
   // Dramatic 360-degree front-flip visual during Quick Flip Dash!
@@ -781,18 +818,23 @@ function wrapAngle(a: number): number {
 export type SkyballBotRole = 'goalie' | 'midfielder' | 'striker';
 
 /**
- * 3-Role Smart Soccer AI for the 1.5x SKYBALL Stadium:
- * - Goalie: guards own crease, tracks shot angles, booms clears away from net
- * - Midfielder: spreads into wing/support spacing, grabs boost pads, challenges midfield
- * - Striker: circles behind the ball along goal vector, uses Quick-Flip Power-Strikes!
+ * Upgraded Pro-Tactical Soccer AI for the 1.5x SKYBALL Stadium:
+ * - Teammate anti-clumping (avoids double-committing; rotates into cross/rebound passing lanes)
+ * - Open-corner shot targeting (reads enemy goalie X and aims away from them!)
+ * - Predictive goal-line interception for Goalies with safe sideline clears & far-post recovery
+ * - Strict own-goal prevention (loops inward off sidelines, never shockwaves toward own net)
+ * - Wall & goal-post anti-wedge unstick maneuver + dynamic kickoff charge & Quick-Flip Power-Strikes!
  */
 export class SkyballBotBrain {
   public readonly role: SkyballBotRole;
   private flankBias: number;
+  private stuckTime = 0;
+  private unstickUntil = 0;
+  private lastTickMs = 0;
 
   constructor(role: SkyballBotRole, seed = Math.random()) {
     this.role = role;
-    this.flankBias = (seed - 0.5) * 14.0;
+    this.flankBias = (seed - 0.5) * 16.0;
   }
 
   public computeInput(
@@ -802,20 +844,102 @@ export class SkyballBotBrain {
     orbs: PowerUpOrb[],
     nowMs: number,
     boostPadRespawns: Record<string, number> = {},
-    nowEpoch = Date.now()
+    nowEpoch = Date.now(),
+    allCrafts: CraftKinematics[] = [],
+    teamById?: Record<string, TeamId>
   ): InputState {
+    // Wall & goal-post anti-wedge detector
+    const dtStep =
+      this.lastTickMs > 0 ? Math.min(0.1, Math.max(0, (nowMs - this.lastTickMs) / 1000)) : 0.016;
+    this.lastTickMs = nowMs;
+
+    const nearWall =
+      Math.abs(bot.x) > SKYBALL_HALF_W - 4.2 || Math.abs(bot.z) > SKYBALL_HALF_L - 4.2;
+    const botSpeed = Math.hypot(bot.vx, bot.vz);
+    if (nearWall && botSpeed < 2.2) {
+      this.stuckTime += dtStep;
+      if (this.stuckTime > 0.55) {
+        this.unstickUntil = nowMs + 460;
+        this.stuckTime = 0;
+      }
+    } else {
+      this.stuckTime = Math.max(0, this.stuckTime - dtStep * 2.2);
+    }
+
+    if (nowMs < this.unstickUntil) {
+      const toCenterYaw = Math.atan2(bot.x, bot.z);
+      const diff = wrapAngle(toCenterYaw - bot.yaw);
+      return {
+        forward: false,
+        backward: true,
+        left: diff > 0,
+        right: diff < 0,
+        boost: false,
+        usePowerUp: false,
+        quickFlip: false,
+      };
+    }
+
     // Cyan defends -Z and attacks +Z; Orange defends +Z and attacks -Z
     const enemyGoalZ = team === 'cyan' ? SKYBALL_HALF_L : -SKYBALL_HALF_L;
     const ownGoalZ = -enemyGoalZ;
     const attackDir = team === 'cyan' ? 1 : -1;
 
-    // Predict ball slightly ahead
-    const predBallX = Math.max(-SKYBALL_HALF_W + 3, Math.min(SKYBALL_HALF_W - 3, ball.x + ball.vx * 0.28));
-    const predBallZ = Math.max(-SKYBALL_HALF_L + 3, Math.min(SKYBALL_HALF_L - 3, ball.z + ball.vz * 0.28));
+    // Adaptive look-ahead prediction based on distance to ball
+    const rawDistToBall = Math.hypot(ball.x - bot.x, ball.z - bot.z);
+    const predTime = Math.min(0.42, Math.max(0.12, rawDistToBall / 58));
+    const predBallX = Math.max(
+      -SKYBALL_HALF_W + 3,
+      Math.min(SKYBALL_HALF_W - 3, ball.x + ball.vx * predTime)
+    );
+    const predBallZ = Math.max(
+      -SKYBALL_HALF_L + 3,
+      Math.min(SKYBALL_HALF_L - 3, ball.z + ball.vz * predTime)
+    );
 
     const distToBall = Math.hypot(predBallX - bot.x, predBallZ - bot.z);
     const distBallToOwnGoal = Math.hypot(predBallX, predBallZ - ownGoalZ);
     const ballInOwnHalf = team === 'cyan' ? predBallZ < 4 : predBallZ > -4;
+    const ballMovingToOwnGoal = ball.vz * -attackDir > 4.5;
+    const isKickoffBall = Math.hypot(ball.x, ball.z) < 2.2 && Math.hypot(ball.vx, ball.vz) < 1.2;
+
+    // Inspect teammates & enemy goalie position for smart spacing & open-corner aiming!
+    let closerGoodTeammate = false;
+    let closestTeammateToBall = true;
+    let enemyGoalieX = 0;
+    let closestEnemyGoalieDist = Infinity;
+
+    if (allCrafts.length > 0 && teamById) {
+      for (let i = 0; i < allCrafts.length; i++) {
+        const other = allCrafts[i];
+        if (other.id === bot.id || !other.alive) continue;
+        const otherTeam = teamById[other.id];
+        if (otherTeam === team) {
+          const td = Math.hypot(predBallX - other.x, predBallZ - other.z);
+          if (td < distToBall - 1.5) {
+            closestTeammateToBall = false;
+          }
+          const mateGoodSide = (other.z - predBallZ) * attackDir <= 2.2;
+          if (td < distToBall - 4.5 && mateGoodSide) {
+            closerGoodTeammate = true;
+          }
+        } else if (otherTeam) {
+          const dEnemyNet = Math.hypot(other.x, other.z - enemyGoalZ);
+          if (dEnemyNet < closestEnemyGoalieDist && dEnemyNet < 24) {
+            closestEnemyGoalieDist = dEnemyNet;
+            enemyGoalieX = other.x;
+          }
+        }
+      }
+    }
+
+    // Aim for the open corner away from the enemy goalie!
+    const aimCornerX =
+      closestEnemyGoalieDist < 24
+        ? enemyGoalieX >= 0
+          ? -SKYBALL_GOAL_HALF_W * 0.56
+          : SKYBALL_GOAL_HALF_W * 0.56
+        : Math.max(-SKYBALL_GOAL_HALF_W * 0.48, Math.min(SKYBALL_GOAL_HALF_W * 0.48, predBallX * 0.35));
 
     let targetX = predBallX;
     let targetZ = predBallZ;
@@ -823,14 +947,14 @@ export class SkyballBotBrain {
     let wantQuickFlip = false;
     let usePowerUp = false;
 
-    // Helper: pick nearest available boost pad when stamina is low & not urgently contesting ball
     const findNearbyBoostPad = (maxDist: number): { x: number; z: number } | null => {
       let best: { x: number; z: number } | null = null;
       let bestScore = maxDist;
-      for (const pad of SKYBALL_BOOST_PADS) {
+      for (let i = 0; i < SKYBALL_BOOST_PADS.length; i++) {
+        const pad = SKYBALL_BOOST_PADS[i];
         if ((boostPadRespawns[pad.id] ?? 0) > nowEpoch) continue;
         const d = Math.hypot(pad.x - bot.x, pad.z - bot.z);
-        const weighted = pad.isBig ? d * 0.72 : d;
+        const weighted = pad.isBig ? d * 0.68 : d;
         if (weighted < bestScore) {
           bestScore = weighted;
           best = pad;
@@ -840,76 +964,119 @@ export class SkyballBotBrain {
     };
 
     const attackBallBehind = () => {
-      const toGoalX = 0 - predBallX;
+      const toGoalX = aimCornerX - predBallX;
       const toGoalZ = enemyGoalZ - predBallZ;
       const toGoalLen = Math.hypot(toGoalX, toGoalZ) || 1;
       const gx = toGoalX / toGoalLen;
       const gz = toGoalZ / toGoalLen;
 
-      const wrongSide = (bot.z - predBallZ) * attackDir > 1.6;
+      const wrongSide = (bot.z - predBallZ) * attackDir > 1.4;
       if (wrongSide) {
-        const sideSign = bot.x >= predBallX ? 1 : -1;
-        targetX = Math.max(-SKYBALL_HALF_W + 4, Math.min(SKYBALL_HALF_W - 4, predBallX + sideSign * 7.5));
-        targetZ = predBallZ - attackDir * 7.5;
-      } else if (distToBall > 8.5) {
-        targetX = predBallX - gx * 4.5;
-        targetZ = predBallZ - gz * 4.5;
+        // Loop wide around the ball — if ball is hugging a sideline, always loop INWARD so we never pin against the wall!
+        const sideSign =
+          Math.abs(predBallX) > SKYBALL_HALF_W - 10
+            ? predBallX >= 0
+              ? -1
+              : 1
+            : bot.x >= predBallX
+              ? 1
+              : -1;
+        targetX = Math.max(-SKYBALL_HALF_W + 4.5, Math.min(SKYBALL_HALF_W - 4.5, predBallX + sideSign * 8.5));
+        targetZ = predBallZ - attackDir * 8.5;
+      } else if (distToBall > 8.0) {
+        targetX = predBallX - gx * 4.8;
+        targetZ = predBallZ - gz * 4.8;
       } else {
-        targetX = predBallX + gx * 1.1;
-        targetZ = predBallZ + gz * 1.1;
+        targetX = predBallX + gx * 1.15;
+        targetZ = predBallZ + gz * 1.15;
       }
     };
 
-    if (this.role === 'goalie') {
-      if (distBallToOwnGoal < 26 || (ballInOwnHalf && distToBall < 14)) {
-        // Emergency clear away from own goal!
+    if (isKickoffBall && closestTeammateToBall && this.role !== 'goalie') {
+      // Dedicated Kickoff Charge straight through center!
+      targetX = 0;
+      targetZ = attackDir * 0.8;
+    } else if (this.role === 'goalie') {
+      // Compute projected X where ball will cross our goal crease if shot at us!
+      let interceptX = predBallX * 0.58;
+      if (ballMovingToOwnGoal && Math.abs(ball.vz) > 1.5) {
+        const tToLine = Math.max(0, Math.min(1.6, (ownGoalZ + attackDir * 6.0 - ball.z) / ball.vz));
+        interceptX = ball.x + ball.vx * tToLine;
+      }
+      interceptX = Math.max(-SKYBALL_GOAL_HALF_W * 0.86, Math.min(SKYBALL_GOAL_HALF_W * 0.86, interceptX));
+
+      const urgentSave =
+        distBallToOwnGoal < 28 ||
+        (ballMovingToOwnGoal && distBallToOwnGoal < 36) ||
+        (ballInOwnHalf && distToBall < 14);
+
+      if (urgentSave) {
         const wrongSide = (bot.z - predBallZ) * attackDir > 1.2;
         if (wrongSide) {
-          targetX = predBallX + (bot.x >= predBallX ? 6.5 : -6.5);
-          targetZ = ownGoalZ + attackDir * 5.0;
+          // Route to the far-post crease OUTSIDE the ball's X line so we never accidentally own-goal while retreating!
+          const safePostX =
+            predBallX >= 0 ? -SKYBALL_GOAL_HALF_W * 0.72 : SKYBALL_GOAL_HALF_W * 0.72;
+          targetX = safePostX;
+          targetZ = ownGoalZ + attackDir * 4.5;
         } else {
-          // Clear angled toward sideline / upfield
-          const clearX = predBallX >= 0 ? Math.min(22, predBallX + 8) : Math.max(-22, predBallX - 8);
-          targetX = predBallX * 0.75 + clearX * 0.25;
-          targetZ = predBallZ;
+          // Boom clear angled safely toward the wing sideline (never across own net!)
+          const clearWingX = predBallX >= 0 ? Math.min(26, predBallX + 10) : Math.max(-26, predBallX - 10);
+          targetX = predBallX * 0.72 + clearWingX * 0.28;
+          targetZ = predBallZ + attackDir * 1.5;
         }
       } else {
-        // Shadow across the goal mouth ready for incoming shots
-        targetX = Math.max(-SKYBALL_GOAL_HALF_W * 0.78, Math.min(SKYBALL_GOAL_HALF_W * 0.78, predBallX * 0.55));
-        targetZ = ownGoalZ + attackDir * 8.5;
+        // Hold ideal crease position tracking projected shot angle
+        targetX = interceptX;
+        targetZ = ownGoalZ + attackDir * 8.2;
       }
     } else if (this.role === 'midfielder') {
-      if (distToBall < 18 || (ballInOwnHalf && distToBall < 24)) {
+      if (!closerGoodTeammate && (distToBall < 20 || (ballInOwnHalf && distToBall < 28))) {
         attackBallBehind();
       } else {
-        // Hold tactical midfield support & grab boost pads when low
-        const pad = bot.stamina < 52 ? findNearbyBoostPad(20) : null;
+        // Anti-clump support: hold opposite-wing passing/rebound lane or refill boost!
+        const pad = bot.stamina < 55 ? findNearbyBoostPad(22) : null;
         if (pad) {
           targetX = pad.x;
           targetZ = pad.z;
         } else {
-          const desiredZ = predBallZ - attackDir * 19;
-          targetZ = Math.max(-SKYBALL_HALF_L * 0.62, Math.min(SKYBALL_HALF_L * 0.62, desiredZ));
+          const desiredZ = predBallZ - attackDir * 16.5;
+          targetZ = Math.max(-SKYBALL_HALF_L * 0.68, Math.min(SKYBALL_HALF_L * 0.68, desiredZ));
+          const supportSide = predBallX >= 0 ? -15 : 15;
           targetX = Math.max(
             -SKYBALL_HALF_W + 7,
-            Math.min(SKYBALL_HALF_W - 7, -predBallX * 0.35 + this.flankBias)
+            Math.min(SKYBALL_HALF_W - 7, supportSide + this.flankBias * 0.35)
           );
         }
       }
     } else {
-      // Striker: attack aggressively, grab boost pads if far & depleted
-      const pad = bot.stamina < 38 && distToBall > 22 ? findNearbyBoostPad(18) : null;
-      if (pad) {
-        targetX = pad.x;
-        targetZ = pad.z;
+      // Striker: attack aggressively, OR rotate into back-post finish lane if a teammate already owns the dribble!
+      if (closerGoodTeammate && distToBall > 14) {
+        const pad = bot.stamina < 45 ? findNearbyBoostPad(18) : null;
+        if (pad) {
+          targetX = pad.x;
+          targetZ = pad.z;
+        } else {
+          // Back-post striker positioning ready for a cross / rebound tap-in!
+          targetX = predBallX >= 0 ? -12.5 : 12.5;
+          targetZ = Math.max(
+            -SKYBALL_HALF_L + 12,
+            Math.min(SKYBALL_HALF_L - 12, predBallZ + attackDir * 9.5)
+          );
+        }
       } else {
-        attackBallBehind();
-        if (!bot.heldPowerUp && distToBall > 16 && orbs.length > 0) {
-          for (const orb of orbs) {
-            if (Math.hypot(orb.x - bot.x, orb.z - bot.z) < 11.5) {
-              targetX = orb.x;
-              targetZ = orb.z;
-              break;
+        const pad = bot.stamina < 32 && distToBall > 24 ? findNearbyBoostPad(16) : null;
+        if (pad) {
+          targetX = pad.x;
+          targetZ = pad.z;
+        } else {
+          attackBallBehind();
+          if (!bot.heldPowerUp && distToBall > 15 && orbs.length > 0) {
+            for (const orb of orbs) {
+              if (Math.hypot(orb.x - bot.x, orb.z - bot.z) < 12.5) {
+                targetX = orb.x;
+                targetZ = orb.z;
+                break;
+              }
             }
           }
         }
@@ -921,39 +1088,43 @@ export class SkyballBotBrain {
     const desiredYaw = Math.atan2(-dx, -dz);
     const angleDiff = wrapAngle(desiredYaw - bot.yaw);
 
-    const left = angleDiff > 0.12;
-    const right = angleDiff < -0.12;
-    const forward = Math.abs(angleDiff) < 1.95;
+    const left = angleDiff > 0.1;
+    const right = angleDiff < -0.1;
+    const forward = Math.abs(angleDiff) < 1.92;
     const backward = !forward;
 
-    const linedUp = Math.abs(angleDiff) < 0.3;
-    const wrongSide = (bot.z - predBallZ) * attackDir > 1.6;
-    if (linedUp && !wrongSide && distToBall < 18 && bot.stamina > 22) {
+    const linedUp = Math.abs(angleDiff) < 0.28;
+    const wrongSide = (bot.z - predBallZ) * attackDir > 1.4;
+    if (isKickoffBall && closestTeammateToBall && linedUp && bot.stamina > 12) {
       wantBoost = true;
-    } else if (linedUp && distToBall > 28 && bot.stamina > 52) {
+    } else if (linedUp && !wrongSide && distToBall < 20 && bot.stamina > 20) {
+      wantBoost = true;
+    } else if (linedUp && distToBall > 26 && bot.stamina > 48) {
+      wantBoost = true;
+    } else if (this.role === 'goalie' && ballMovingToOwnGoal && linedUp && bot.stamina > 18) {
       wantBoost = true;
     }
 
-    // Use Quick Flip Power-Strike when lined up right behind the ball for booming shots/clears!
+    // Precision Quick-Flip Power-Strike when lined up behind the ball!
     if (
       linedUp &&
       !wrongSide &&
-      distToBall < 8.2 &&
-      distToBall > 2.4 &&
+      distToBall < 8.6 &&
+      distToBall > 2.2 &&
       isFlipReady(bot, nowMs)
     ) {
       wantQuickFlip = true;
     }
 
-    // Tactical power-ups in SKYBALL
+    // Tactical power-ups in SKYBALL (never shockwave toward own goal!)
     if (bot.heldPowerUp) {
-      if (bot.heldPowerUp === 'shockwave' && distToBall < 13.5 && !wrongSide) {
+      if (bot.heldPowerUp === 'shockwave' && distToBall < 14.0 && !wrongSide) {
         usePowerUp = true;
-      } else if (bot.heldPowerUp === 'super_boost' && linedUp && distToBall < 28) {
+      } else if (bot.heldPowerUp === 'super_boost' && linedUp && !wrongSide && distToBall < 30) {
         usePowerUp = true;
       } else if (
         (bot.heldPowerUp === 'shield' || bot.heldPowerUp === 'heavy_armor') &&
-        distToBall < 10 &&
+        distToBall < 10.5 &&
         !isShieldActive(bot, nowMs)
       ) {
         usePowerUp = true;

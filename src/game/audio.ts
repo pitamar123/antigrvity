@@ -4,6 +4,7 @@ export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private muted: boolean;
+  private volume = 0.75; // 0..1 user master volume
   private lastBoostWhooshAt = 0;
 
   // Continuous boost hum nodes
@@ -20,11 +21,22 @@ export class SoundEngine {
     return this.muted;
   }
 
+  public getVolume(): number {
+    return this.volume;
+  }
+
+  public setVolume(vol01: number): void {
+    this.volume = Math.max(0, Math.min(1, vol01));
+    if (this.masterGain && this.ctx && !this.muted) {
+      this.masterGain.gain.setTargetAtTime(this.volume * 0.6, this.ctx.currentTime, 0.03);
+    }
+  }
+
   public setMuted(muted: boolean): void {
     this.muted = muted;
     localStorage.setItem(MUTE_STORAGE_KEY, String(muted));
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.45, this.ctx.currentTime, 0.03);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume * 0.6, this.ctx.currentTime, 0.03);
     }
   }
 
@@ -39,7 +51,7 @@ export class SoundEngine {
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.45;
+      this.masterGain.gain.value = this.muted ? 0 : this.volume * 0.6;
       this.masterGain.connect(this.ctx.destination);
       this.setupBoostLoop();
     }
@@ -577,6 +589,79 @@ export class SoundEngine {
       g.connect(this.masterGain);
       osc.start(t);
       osc.stop(t + 0.28);
+    });
+  }
+
+  public playZoneShift(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const notes = [329.63, 493.88, 659.25, 987.77]; // E4 B4 E5 B5 futuristic warp chime
+    notes.forEach((f, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t);
+
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.value = 2200;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.14, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+
+      osc.connect(filt);
+      filt.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
+  public playRespawnChime(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(260, now);
+    osc.frequency.exponentialRampToValueAtTime(780, now + 0.22);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.28);
+  }
+
+  public playZoneCapture(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const notes = [587.33, 880.0]; // D5 -> A5 crisp neon capture chime
+    notes.forEach((f, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.065;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.2, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.26);
     });
   }
 

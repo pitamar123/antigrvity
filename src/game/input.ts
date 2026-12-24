@@ -19,6 +19,7 @@ export class InputController {
   private quickFlipQueued = false;
   private lastBoostTapAt = 0;
   private enabled = false;
+  private paused = false;
   private onMuteToggle?: () => void;
   private onSpectateNext?: () => void;
   private onBallCamToggle?: () => void;
@@ -41,24 +42,40 @@ export class InputController {
     window.addEventListener('blur', this.handleBlur);
   }
 
+  private clearInputState(): void {
+    this.keys.clear();
+    this.powerUpQueued = false;
+    this.quickFlipQueued = false;
+    this.touchX = 0;
+    this.touchY = 0;
+    this.touchBoost = false;
+  }
+
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) {
-      this.keys.clear();
-      this.powerUpQueued = false;
-      this.quickFlipQueued = false;
-      this.touchX = 0;
-      this.touchY = 0;
-      this.touchBoost = false;
+      this.clearInputState();
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (paused) {
+      this.clearInputState();
     }
   }
 
   public setTouchStick(x: number, y: number): void {
+    if (this.paused) return;
     this.touchX = Math.max(-1, Math.min(1, x));
     this.touchY = Math.max(-1, Math.min(1, y));
   }
 
   public setTouchBoost(active: boolean): void {
+    if (this.paused) {
+      this.touchBoost = false;
+      return;
+    }
     if (active && !this.touchBoost && this.enabled) {
       const now = performance.now();
       if (now - this.lastBoostTapAt < 300) {
@@ -70,14 +87,15 @@ export class InputController {
   }
 
   public triggerPowerUp(): void {
-    if (this.enabled) this.powerUpQueued = true;
+    if (this.enabled && !this.paused) this.powerUpQueued = true;
   }
 
   public triggerQuickFlip(): void {
-    if (this.enabled) this.quickFlipQueued = true;
+    if (this.enabled && !this.paused) this.quickFlipQueued = true;
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    if (this.paused) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
@@ -136,12 +154,7 @@ export class InputController {
   };
 
   private handleBlur = (): void => {
-    this.keys.clear();
-    this.powerUpQueued = false;
-    this.quickFlipQueued = false;
-    this.touchX = 0;
-    this.touchY = 0;
-    this.touchBoost = false;
+    this.clearInputState();
   };
 
   public sample(): InputState {
@@ -150,7 +163,7 @@ export class InputController {
     this.powerUpQueued = false;
     this.quickFlipQueued = false;
 
-    if (!this.enabled) {
+    if (!this.enabled || this.paused) {
       return {
         forward: false,
         backward: false,

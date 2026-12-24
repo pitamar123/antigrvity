@@ -1,20 +1,26 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ARENA_RINGS, NEON_COLORS } from './game/constants';
+import { ARENA_RINGS, NEON_COLORS, SKYKING_TARGET_POINTS } from './game/constants';
 import { SkycrashEngine } from './game/engine';
 import { DEFAULT_LOBBY_MAP_ID, getMapDefinition } from './game/maps';
+import { applyPresetToSettings, loadSettings, saveSettings } from './game/settings';
 import { generateRoomCode, getRoomCodeFromUrl, RoomClient } from './net/room';
-import type { GameMode, HudSnapshot, QualityTier, SkyballDurationMin } from './types/game';
+import type {
+  GameMode,
+  GameSettings,
+  HudSnapshot,
+  QualityTier,
+  SkyballDurationMin,
+} from './types/game';
 import type { RoomStatusSnapshot } from './types/net';
 import { CountdownOverlay } from './ui/CountdownOverlay';
 import { HudOverlay } from './ui/HudOverlay';
 import { LobbyScreen } from './ui/LobbyScreen';
 import { ScoreboardModal } from './ui/ScoreboardModal';
+import { SettingsModal } from './ui/SettingsModal';
 import { TouchControls } from './ui/TouchControls';
 
 const NICKNAME_STORAGE_KEY = 'skycrash_nickname_v1';
 const COLOR_STORAGE_KEY = 'skycrash_color_v1';
-const QUALITY_STORAGE_KEY = 'skycrash_quality_v1';
-const SHOW_FPS_STORAGE_KEY = 'skycrash_show_fps_v1';
 
 const DEFAULT_MAP = getMapDefinition(DEFAULT_LOBBY_MAP_ID);
 
@@ -69,6 +75,14 @@ const INITIAL_HUD: HudSnapshot = {
   goalBanner: null,
   actionCallout: null,
   winningTeam: null,
+  skykingTimeRemaining: 180,
+  skykingZoneShiftIn: 20,
+  skykingTargetPoints: SKYKING_TARGET_POINTS,
+  skykingLocalPoints: 0,
+  skykingInZone: false,
+  skykingZoneContested: false,
+  skykingRespawnIn: 0,
+  skykingLeaders: [],
   fps: 60,
   winnerId: null,
   winnerName: null,
@@ -89,7 +103,7 @@ const INITIAL_ROOM_STATUS: RoomStatusSnapshot = {
   selectedMode: 'skycrash',
   skyballDurationMin: 5,
   players: [],
-  modeVotes: { skycrash: 0, skyball: 0 },
+  modeVotes: { skycrash: 0, skyball: 0, skyking: 0 },
   localVote: null,
   relaysConnected: 0,
   relaysTotal: 14,
@@ -116,21 +130,12 @@ function loadInitialColor(): string {
   return NEON_COLORS[Math.floor(Math.random() * NEON_COLORS.length)].hex;
 }
 
-function loadSavedQuality(): QualityTier | undefined {
-  const saved = localStorage.getItem(QUALITY_STORAGE_KEY);
-  if (saved === 'low' || saved === 'medium' || saved === 'high') return saved;
-  return undefined;
-}
-
-function loadInitialShowFps(): boolean {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('fps') === '1') return true;
-  return localStorage.getItem(SHOW_FPS_STORAGE_KEY) === '1';
-}
-
 function loadInitialMode(): GameMode {
   const params = new URLSearchParams(window.location.search);
-  return params.get('mode') === 'skyball' ? 'skyball' : 'skycrash';
+  const m = params.get('mode');
+  if (m === 'skyball') return 'skyball';
+  if (m === 'skyking') return 'skyking';
+  return 'skycrash';
 }
 
 const QUALITY_ORDER: QualityTier[] = ['low', 'medium', 'high'];
@@ -150,9 +155,8 @@ export const App: React.FC = () => {
   const [roomStatus, setRoomStatus] = useState<RoomStatusSnapshot>(INITIAL_ROOM_STATUS);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [isSolo, setIsSolo] = useState(false);
-  const [muted, setMuted] = useState(false);
-  const [quality, setQuality] = useState<QualityTier>(() => loadSavedQuality() ?? 'high');
-  const [showFps, setShowFps] = useState<boolean>(loadInitialShowFps);
+  const [settings, setSettings] = useState<GameSettings>(loadSettings);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [isTouch, setIsTouch] = useState<boolean>(
     () =>
       typeof window !== 'undefined' &&
@@ -172,6 +176,29 @@ export const App: React.FC = () => {
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, []);
+
+  // Pause gameplay input & boost audio while Settings modal is open
+  useEffect(() => {
+    engineRef.current?.setInputPaused(settingsOpen);
+  }, [settingsOpen]);
+
+  // ESC key opens/closes Settings modal cleanly (always closes even if a slider has focus!)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (settingsOpen) {
+          e.preventDefault();
+          setSettingsOpen(false);
+          return;
+        }
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        setSettingsOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settingsOpen]);
 
   // Initialize Three.js Engine + Trystero RoomClient once
   useEffect(() => {
@@ -205,6 +232,7 @@ export const App: React.FC = () => {
     });
     roomRef.current = roomClient;
 
+    const initialSettings = loadSettings();
     const engine = new SkycrashEngine(
       container,
       {
@@ -213,13 +241,21 @@ export const App: React.FC = () => {
         onSendBallSync: (tuple) => roomClient.sendBallSync(tuple),
         onSendEvent: (evt) => roomClient.sendEvent(evt),
         onHostUpdateMatch: (next) => roomClient.publishMatchState(next),
-        onMuteChanged: (isMuted) => setMuted(isMuted),
+        onMuteChanged: (isMuted) => {
+          setSettings((prev) => {
+            const next = { ...prev, muted: isMuted };
+            saveSettings(next);
+            return next;
+          });
+        },
+        onSettingsChanged: (next) => {
+          setSettings(next);
+        },
       },
-      loadSavedQuality()
+      initialSettings
     );
     engineRef.current = engine;
-    setMuted(engine.audio.isMuted());
-    setQuality(engine.getQuality());
+    setSettings(engine.getSettings());
 
     return () => {
       roomClient.dispose();
@@ -239,25 +275,38 @@ export const App: React.FC = () => {
     }
   }, [nickname, color, roomStatus.status]);
 
+  const handleSettingsChange = useCallback((next: GameSettings) => {
+    setSettings(next);
+    saveSettings(next);
+    engineRef.current?.applySettings(next);
+  }, []);
+
   const handleQualityChange = useCallback((tier: QualityTier) => {
-    setQuality(tier);
-    localStorage.setItem(QUALITY_STORAGE_KEY, tier);
-    engineRef.current?.setQuality(tier, true);
+    setSettings((prev) => {
+      const next = applyPresetToSettings(prev, tier);
+      next.adaptiveQuality = false;
+      saveSettings(next);
+      engineRef.current?.applySettings(next);
+      return next;
+    });
   }, []);
 
   const handleCycleQuality = useCallback(() => {
-    setQuality((prev) => {
-      const next = QUALITY_ORDER[(QUALITY_ORDER.indexOf(prev) + 1) % QUALITY_ORDER.length];
-      localStorage.setItem(QUALITY_STORAGE_KEY, next);
-      engineRef.current?.setQuality(next, true);
+    setSettings((prev) => {
+      const nextTier = QUALITY_ORDER[(QUALITY_ORDER.indexOf(prev.qualityPreset) + 1) % QUALITY_ORDER.length];
+      const next = applyPresetToSettings(prev, nextTier);
+      next.adaptiveQuality = false;
+      saveSettings(next);
+      engineRef.current?.applySettings(next);
       return next;
     });
   }, []);
 
   const handleToggleFps = useCallback(() => {
-    setShowFps((prev) => {
-      const next = !prev;
-      localStorage.setItem(SHOW_FPS_STORAGE_KEY, next ? '1' : '0');
+    setSettings((prev) => {
+      const next = { ...prev, showFps: !prev.showFps };
+      saveSettings(next);
+      engineRef.current?.applySettings(next);
       return next;
     });
   }, []);
@@ -322,7 +371,7 @@ export const App: React.FC = () => {
       }
       setSelectedMode(mode);
       setIsSolo(true);
-      // 3v3 (5 bots + player = 6 crafts) in SKYBALL; user-chosen 2..10 pilots in SKYCRASH
+      // 3v3 (5 bots + player = 6 crafts) in SKYBALL; user-chosen 2..10 pilots in SKYCRASH & SKYKING
       const bots = mode === 'skyball' ? 5 : Math.max(1, soloSkycrashCount - 1);
       engineRef.current?.startSoloMatch(nickname, color, bots, mode, skyballDurationMin);
     },
@@ -365,8 +414,12 @@ export const App: React.FC = () => {
     const engine = engineRef.current;
     if (!engine) return;
     engine.audio.unlock();
-    const nextMuted = engine.audio.toggleMute();
-    setMuted(nextMuted);
+    setSettings((prev) => {
+      const next = { ...prev, muted: !prev.muted };
+      saveSettings(next);
+      engine.applySettings(next);
+      return next;
+    });
   }, []);
 
   const handleToggleBallCam = useCallback(() => {
@@ -413,8 +466,10 @@ export const App: React.FC = () => {
     <div className="relative h-full w-full overflow-hidden bg-[#07070D]">
       {/* Fullscreen Three.js Canvas */}
       <div ref={mountRef} className="fixed inset-0 h-full w-full" />
-      {/* Ultra-lightweight Cyberpunk hologram scanline sheen (pure CSS, zero JS cost) */}
-      <div className="cyber-scanlines pointer-events-none fixed inset-0 z-10 opacity-45" />
+      {/* Ultra-lightweight Cyberpunk hologram scanline sheen (toggleable in Settings) */}
+      {settings.scanlines && (
+        <div className="cyber-scanlines pointer-events-none fixed inset-0 z-10 opacity-45" />
+      )}
 
       {/* Title / Lobby Overlay */}
       {inLobby && (
@@ -427,10 +482,10 @@ export const App: React.FC = () => {
           joinCodeInput={joinCodeInput}
           invitedFromUrl={Boolean(urlInviteCode)}
           roomStatus={roomStatus}
-          muted={muted}
+          muted={settings.muted}
           touch={isTouch}
-          quality={quality}
-          showFps={showFps}
+          quality={settings.qualityPreset}
+          showFps={settings.showFps}
           fps={hud.fps}
           onNicknameChange={setNickname}
           onColorChange={setColor}
@@ -448,6 +503,7 @@ export const App: React.FC = () => {
           onToggleMute={handleToggleMute}
           onQualityChange={handleQualityChange}
           onToggleFps={handleToggleFps}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
 
@@ -478,14 +534,15 @@ export const App: React.FC = () => {
           connectionQuality={roomStatus.connectionQuality}
           reconnecting={roomStatus.reconnecting}
           hostMigratedNotice={roomStatus.hostMigratedNotice}
-          muted={muted}
+          muted={settings.muted}
           touch={isTouch}
-          quality={quality}
-          showFps={showFps}
+          quality={settings.qualityPreset}
+          showFps={settings.showFps}
           onToggleMute={handleToggleMute}
           onToggleBallCam={handleToggleBallCam}
           onCycleQuality={handleCycleQuality}
           onToggleFps={handleToggleFps}
+          onOpenSettings={() => setSettingsOpen(true)}
           onSpectatorPrev={handleSpectatorPrev}
           onSpectatorNext={handleSpectatorNext}
           onSpectatorOverview={handleSpectatorOverview}
@@ -504,7 +561,7 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Post-Round Scoreboard + Between-Round Mode Voting */}
+      {/* Post-Round Scoreboard + 3-Way Between-Round Mode Voting */}
       {hud.phase === 'gameover' && (
         <ScoreboardModal
           hud={hud}
@@ -516,6 +573,16 @@ export const App: React.FC = () => {
           onVoteMode={handleVoteMode}
           onPlayAgain={handlePlayAgain}
           onBackToLobby={handleBackToLobby}
+        />
+      )}
+
+      {/* Comprehensive Live Visual, Bloom, Graphics, Camera & Audio Settings Modal */}
+      {settingsOpen && (
+        <SettingsModal
+          settings={settings}
+          fps={hud.fps}
+          onChange={handleSettingsChange}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
     </div>

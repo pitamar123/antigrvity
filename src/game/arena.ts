@@ -101,6 +101,7 @@ export class HexArena {
   private medallionMesh: THREE.Mesh;
 
   private currentMap: MapDefinition;
+  private emissiveMultiplier = 1.0;
 
   // Reusable zero-GC scratch objects
   private dummy = new THREE.Object3D();
@@ -241,7 +242,7 @@ export class HexArena {
     this.topMat.map = getMapTileTexture(mapDef.tileTextureStyle);
     this.topMat.emissive.setHex(mapDef.tileEmissiveColor);
     this.topMat.emissiveMap = getTileEmissiveGridTexture(mapDef.tileTextureStyle);
-    this.topMat.emissiveIntensity = mapDef.tileEmissiveIntensity;
+    this.topMat.emissiveIntensity = mapDef.tileEmissiveIntensity * this.emissiveMultiplier;
     this.topMat.roughness = mapDef.tileRoughness;
     this.topMat.metalness = mapDef.tileMetalness;
     this.topMat.needsUpdate = true;
@@ -253,7 +254,7 @@ export class HexArena {
     this.rimMat.roughness = mapDef.rimRoughness;
     this.rimMat.metalness = mapDef.rimMetalness;
     this.rimMat.emissive.setHex(mapDef.rimEmissiveColor);
-    this.rimMat.emissiveIntensity = mapDef.rimEmissiveIntensity;
+    this.rimMat.emissiveIntensity = mapDef.rimEmissiveIntensity * this.emissiveMultiplier;
     this.rimMat.needsUpdate = true;
 
     this.warnStartCol.setHex(mapDef.warnStartColor);
@@ -276,9 +277,21 @@ export class HexArena {
     this.reset();
   }
 
-  public setUndersideVisible(visible: boolean): void {
-    // Keep monolith sides visible on all tiers; optionally toggle shadow receive on low
-    this.monolithInst.visible = visible;
+  public setEmissiveMultiplier(mult: number): void {
+    this.emissiveMultiplier = Math.max(0.35, Math.min(2.0, mult));
+    this.topMat.emissiveIntensity = this.currentMap.tileEmissiveIntensity * this.emissiveMultiplier;
+    this.rimMat.emissiveIntensity = this.currentMap.rimEmissiveIntensity * this.emissiveMultiplier;
+    this.medallionMat.emissiveIntensity = 0.22 * this.emissiveMultiplier;
+  }
+
+  public setUndersideVisible(receiveShadows: boolean): void {
+    // Keep monolith sides visible on all quality tiers so floating hexes never look paper-thin;
+    // toggle shadow reception cleanly when shadows are turned off.
+    this.monolithInst.visible = true;
+    this.topInst.receiveShadow = receiveShadows;
+    this.rimInst.receiveShadow = receiveShadows;
+    this.monolithInst.receiveShadow = receiveShadows;
+    this.medallionMesh.receiveShadow = receiveShadows;
   }
 
   private writeTileMatrices(
@@ -386,7 +399,9 @@ export class HexArena {
   public update(dt: number, nowEpochMs: number, elapsedSec: number): void {
     // Subtle electric breathing pulse on the hex circuit grid (single uniform update = zero FPS overhead)
     this.topMat.emissiveIntensity =
-      this.currentMap.tileEmissiveIntensity * (0.88 + 0.16 * Math.sin(elapsedSec * 2.2));
+      this.currentMap.tileEmissiveIntensity *
+      this.emissiveMultiplier *
+      (0.88 + 0.16 * Math.sin(elapsedSec * 2.2));
 
     let matrixDirty = false;
     let colorDirty = false;

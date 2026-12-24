@@ -295,3 +295,34 @@ export const TEAM_COLORS = {
     dark: '#381305',
   },
 } as const;
+
+// SKYKING (Neon Zone Control / King of the Hill)
+export const SKYKING_TARGET_POINTS = 100;
+export const SKYKING_MATCH_DURATION_MS = 180_000; // 3:00 intense zone battle
+export const SKYKING_ZONE_DURATION_MS = 20_000; // Zone shifts every 20 seconds
+export const SKYKING_ZONE_PREVIEW_MS = 4_500; // Next zone ghost beacon appears 4.5s early
+export const SKYKING_ZONE_RADIUS = 10.5;
+export const SKYKING_RESPAWN_MS = 2_500; // Fast 2.5s cyber-respawn!
+export const SKYKING_SPAWN_SHIELD_MS = 1_800; // Brief invulnerability on respawn
+export const SKYKING_KO_BONUS = 12; // Ring-out bonus points
+export const SKYKING_REGICIDE_BONUS = 18; // Ring-out bonus for eliminating the #1 Crown Leader!
+export const SKYKING_SOLO_PTS_PER_SEC = 15; // Solo hold rate inside Neon Zone
+export const SKYKING_CONTESTED_PTS_PER_SEC = 7; // Contested trickle for each pilot inside zone
+
+export function computeSkykingScaling(rawCount: number): {
+  arenaRings: number;
+  powerUpIntervalMs: number;
+  maxActivePowerUps: number;
+  spawnBurst: number;
+} {
+  const count = Math.max(1, Math.min(MAX_PLAYERS, Math.round(rawCount)));
+  const t = Math.max(0, Math.min(1, (count - 2) / 8));
+  const arenaRings = count <= 3 ? 7 : count <= 6 ? 8 : count <= 8 ? 9 : 10;
+  return {
+    arenaRings,
+    powerUpIntervalMs: Math.round(5_200 - t * 3_200), // 5.2s (2p) -> 2.0s (10p)
+    maxActivePowerUps: Math.round(3 + t * 9), // 3 -> 12 orbs
+    spawnBurst: count >= 7 ? 2 : 1,
+  };
+}
+

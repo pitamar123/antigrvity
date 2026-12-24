@@ -211,6 +211,11 @@ export class HoverCraftRig {
 
   private liveryMat: THREE.MeshStandardMaterial;
   private accentEmissiveMat: THREE.MeshStandardMaterial;
+  private goldOrAccentMat: THREE.MeshStandardMaterial;
+  private goldOrAccentBaseEmissive: number;
+  private canopyMat: THREE.MeshStandardMaterial;
+  private canopyBaseEmissive: number;
+  private crownMat: THREE.MeshStandardMaterial;
   private rgbUnderglowMat: THREE.MeshStandardMaterial;
   private rgbScratch = new THREE.Color();
   private thrusterOuterMat: THREE.ShaderMaterial;
@@ -233,6 +238,7 @@ export class HoverCraftRig {
   private repulsorGlow: THREE.Mesh;
   private repulsorGlowMat: THREE.MeshBasicMaterial;
   private rgbUnderglowRing: THREE.Mesh;
+  private crownGroup: THREE.Group;
 
   private nametagSprite: THREE.Sprite;
   private nametagCanvas: HTMLCanvasElement;
@@ -246,6 +252,8 @@ export class HoverCraftRig {
   private isHost: boolean;
   private showDamage: boolean;
   private lastDrawnDamage = -1;
+  private emissiveMultiplier = 1.0;
+  private underGlowEnabled = true;
 
   constructor(
     nickname: string,
@@ -324,7 +332,8 @@ export class HoverCraftRig {
       })
     );
 
-    const goldOrAccentMat = this.trackMat(
+    this.goldOrAccentBaseEmissive = craftStyle === 'cyber_speeder' ? 2.0 : 1.45;
+    this.goldOrAccentMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color:
           craftStyle === 'cyber_speeder'
@@ -342,21 +351,24 @@ export class HoverCraftRig {
               : craftStyle === 'magma_drifter'
                 ? 0xff5500
                 : 0xfcee0a,
-        emissiveIntensity: craftStyle === 'cyber_speeder' ? 2.0 : 1.45,
+        emissiveIntensity: this.goldOrAccentBaseEmissive,
         roughness: 0.2,
         metalness: 0.78,
       })
     );
+    const goldOrAccentMat = this.goldOrAccentMat;
 
-    const canopyMat = this.trackMat(
+    this.canopyBaseEmissive = craftStyle === 'cyber_speeder' ? 0.55 : 0.28;
+    this.canopyMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x050812,
         emissive: teamColor,
-        emissiveIntensity: craftStyle === 'cyber_speeder' ? 0.55 : 0.28,
+        emissiveIntensity: this.canopyBaseEmissive,
         roughness: 0.06,
         metalness: 0.92,
       })
     );
+    const canopyMat = this.canopyMat;
 
     // Feathered plasma jet shaders shared across this craft's thrusters
     const makePlasmaMat = (col: THREE.Color, coreWeight: number) =>
@@ -573,6 +585,34 @@ export class HoverCraftRig {
     this.anchorAuraMesh.position.y = -0.05;
     this.anchorAuraMesh.visible = false;
     this.body.add(this.anchorAuraMesh);
+
+    // 5. SKYKING Leader Golden Cyber Crown Halo
+    this.crownGroup = new THREE.Group();
+    this.crownMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfcee0a,
+        emissive: 0xfcee0a,
+        emissiveIntensity: 2.3,
+        roughness: 0.16,
+        metalness: 0.85,
+      })
+    );
+    const crownBandGeo = new THREE.TorusGeometry(0.56, 0.055, 6, 6);
+    crownBandGeo.rotateX(Math.PI / 2);
+    const crownSpikeGeo = new THREE.ConeGeometry(0.11, 0.34, 4);
+    this.ownedLocalGeos.push(crownBandGeo, crownSpikeGeo);
+
+    const crownBand = new THREE.Mesh(crownBandGeo, this.crownMat);
+    this.crownGroup.add(crownBand);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const spike = new THREE.Mesh(crownSpikeGeo, this.crownMat);
+      spike.position.set(Math.cos(a) * 0.52, 0.2, Math.sin(a) * 0.52);
+      this.crownGroup.add(spike);
+    }
+    this.crownGroup.position.set(0, 1.56, 0);
+    this.crownGroup.visible = false;
+    this.root.add(this.crownGroup);
 
     this.root.add(this.body);
 
@@ -977,7 +1017,22 @@ export class HoverCraftRig {
   }
 
   public setUnderGlowEnabled(enabled: boolean): void {
+    this.underGlowEnabled = enabled;
     this.repulsorGlow.visible = enabled;
+    this.rgbUnderglowRing.visible = enabled;
+  }
+
+  public setEmissiveMultiplier(mult: number): void {
+    this.emissiveMultiplier = Math.max(0.35, Math.min(2.0, mult));
+    this.liveryMat.emissiveIntensity = 0.24 * this.emissiveMultiplier;
+    this.goldOrAccentMat.emissiveIntensity =
+      this.goldOrAccentBaseEmissive * this.emissiveMultiplier;
+    this.canopyMat.emissiveIntensity = this.canopyBaseEmissive * this.emissiveMultiplier;
+    this.crownMat.emissiveIntensity = 2.3 * this.emissiveMultiplier;
+  }
+
+  public setCrownVisible(visible: boolean): void {
+    this.crownGroup.visible = visible;
   }
 
   private redrawNametag(damage: number): void {
@@ -1114,7 +1169,7 @@ export class HoverCraftRig {
     this.rgbUnderglowMat.color.copy(this.rgbScratch);
     this.rgbUnderglowMat.emissive.copy(this.rgbScratch);
     this.rgbUnderglowMat.emissiveIntensity =
-      (params.superBoost ? 3.0 : params.boosting ? 2.6 : 2.0) * rgbPulse;
+      (params.superBoost ? 3.0 : params.boosting ? 2.6 : 2.0) * rgbPulse * this.emissiveMultiplier;
 
     if (isChroma) {
       this.liveryMat.color.copy(this.rgbScratch);
@@ -1133,7 +1188,9 @@ export class HoverCraftRig {
     this.thrusterOuterMat.uniforms.uTime.value = params.elapsed;
     this.thrusterInnerMat.uniforms.uTime.value = params.elapsed;
     this.accentEmissiveMat.emissiveIntensity =
-      (params.superBoost ? 2.8 : params.boosting ? 2.25 : 1.75) * (0.9 + 0.12 * rgbPulse);
+      (params.superBoost ? 2.8 : params.boosting ? 2.25 : 1.75) *
+      (0.9 + 0.12 * rgbPulse) *
+      this.emissiveMultiplier;
 
     // Grounded contact shadow + pulsing RGB / neon repulsor underglow light pool
     const onSurface =
@@ -1147,9 +1204,11 @@ export class HoverCraftRig {
       this.contactShadow.scale.setScalar(0.92 + (1 - airFade) * 0.3);
       this.contactShadowMat.opacity = 0.82 * airFade;
 
+      this.repulsorGlow.visible = this.underGlowEnabled;
       this.repulsorGlow.position.y = groundRelY + 0.015;
-      this.repulsorGlowMat.opacity =
-        (params.superBoost ? 0.72 : params.boosting ? 0.62 : 0.42) * airFade * rgbPulse;
+      this.repulsorGlowMat.opacity = this.underGlowEnabled
+        ? (params.superBoost ? 0.72 : params.boosting ? 0.62 : 0.42) * airFade * rgbPulse
+        : 0;
       if (params.anchor) {
         this.repulsorGlowMat.color.setHex(0x9d00ff);
       } else if (params.superBoost) {
@@ -1194,6 +1253,12 @@ export class HoverCraftRig {
     if (hasAnchor) {
       this.anchorAuraMesh.rotation.z = params.elapsed * 4.5;
       this.anchorAuraMesh.scale.setScalar(0.95 + Math.sin(params.elapsed * 9) * 0.08);
+    }
+
+    // SKYKING Leader Golden Cyber Crown Halo animation
+    if (this.crownGroup.visible) {
+      this.crownGroup.rotation.y = params.elapsed * 2.1;
+      this.crownGroup.position.y = 1.56 + Math.sin(params.elapsed * 5.0 + this.bobSeed) * 0.1;
     }
   }
 

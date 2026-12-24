@@ -51,12 +51,21 @@ export class ArenaEventManager {
   private risingPillars: THREE.Object3D[] = [];
   private geometries: THREE.BufferGeometry[] = [];
   private materials: THREE.Material[] = [];
+  private emissiveMats: Array<{ mat: THREE.MeshStandardMaterial; base: number }> = [];
+  private emissiveMultiplier = 1.0;
 
   // Per-craft per-spot cooldown map (`${craftId}:${spotIndex}` -> nextAllowedMs)
   private triggerCooldowns = new Map<string, number>();
 
   constructor(scene: THREE.Scene) {
     scene.add(this.group);
+  }
+
+  public setEmissiveMultiplier(mult: number): void {
+    this.emissiveMultiplier = Math.max(0.35, Math.min(2.0, mult));
+    for (const entry of this.emissiveMats) {
+      entry.mat.emissiveIntensity = entry.base * this.emissiveMultiplier;
+    }
   }
 
   public getActiveEvent(): ActiveArenaEvent | null {
@@ -95,6 +104,11 @@ export class ArenaEventManager {
 
   private trackMat<T extends THREE.Material>(m: T): T {
     this.materials.push(m);
+    if (m instanceof THREE.MeshStandardMaterial && m.emissiveIntensity > 0) {
+      const base = m.emissiveIntensity;
+      m.emissiveIntensity = base * this.emissiveMultiplier;
+      this.emissiveMats.push({ mat: m, base });
+    }
     return m;
   }
 
@@ -431,6 +445,7 @@ export class ArenaEventManager {
     for (const m of this.materials) m.dispose();
     this.geometries = [];
     this.materials = [];
+    this.emissiveMats = [];
   }
 
   public dispose(): void {

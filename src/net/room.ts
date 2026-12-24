@@ -11,12 +11,17 @@ import {
 import {
   ARENA_RINGS,
   computeSkycrashScaling,
+  computeSkykingScaling,
   COUNTDOWN_SECONDS,
   MAX_PLAYERS,
   SKYBALL_MATCH_DURATION_MS,
+  SKYKING_MATCH_DURATION_MS,
+  SKYKING_ZONE_DURATION_MS,
+  SKYKING_ZONE_RADIUS,
   TRYSTERO_APP_ID,
 } from '../game/constants';
 import { DEFAULT_LOBBY_MAP_ID, pickRandomMapId } from '../game/maps';
+import { pickNextZoneCenter } from '../game/skyking';
 import type { ConnectionQuality, GameMode, MapId, SkyballDurationMin, TeamId } from '../types/game';
 import {
   packPose,
@@ -858,13 +863,17 @@ export class RoomClient {
     const snap = this.getSnapshot();
     if (!snap.connected || !snap.isHost || !this.matchState || !this.selfId) return;
 
-    // Pick mode: explicit override > winning between-round vote > currently selected mode
+    // Pick mode: explicit override > unique winning between-round vote > currently selected mode
     let gameMode = modeOverride ?? snap.selectedMode;
     if (!modeOverride && this.currentMatch?.phase === 'gameover') {
-      if (snap.modeVotes.skyball > snap.modeVotes.skycrash) {
-        gameMode = 'skyball';
-      } else if (snap.modeVotes.skycrash > snap.modeVotes.skyball) {
-        gameMode = 'skycrash';
+      const voteEntries: Array<[GameMode, number]> = [
+        ['skycrash', snap.modeVotes.skycrash],
+        ['skyball', snap.modeVotes.skyball],
+        ['skyking', snap.modeVotes.skyking],
+      ];
+      voteEntries.sort((a, b) => b[1] - a[1]);
+      if (voteEntries[0][1] > 0 && voteEntries[0][1] > voteEntries[1][1]) {
+        gameMode = voteEntries[0][0];
       }
     }
     this.selectedMode = gameMode;
@@ -884,6 +893,28 @@ export class RoomClient {
     const durationMs =
       this.skyballDurationMin === 7 ? 7 * 60_000 : SKYBALL_MATCH_DURATION_MS;
     const skycrashScaling = computeSkycrashScaling(snap.players.length);
+    const skykingScaling = computeSkykingScaling(snap.players.length);
+
+    let skykingZone = null;
+    const skykingScores: Record<string, number> = {};
+    if (gameMode === 'skyking') {
+      const first = pickNextZoneCenter(skykingScaling.arenaRings);
+      const next = pickNextZoneCenter(skykingScaling.arenaRings, first.x, first.z);
+      skykingZone = {
+        x: first.x,
+        z: first.z,
+        radius: SKYKING_ZONE_RADIUS,
+        startedAtEpoch: matchStartEpoch,
+        rotatesAtEpoch: matchStartEpoch + SKYKING_ZONE_DURATION_MS,
+        nextX: next.x,
+        nextZ: next.z,
+        holderId: null,
+        contested: false,
+      };
+      for (const p of snap.players) {
+        skykingScores[p.id] = 0;
+      }
+    }
 
     const nextMatch: SharedMatchState = {
       gameMode,
@@ -907,7 +938,7 @@ export class RoomClient {
       winningTeam: null,
       scoreboard: [],
       mvpHighlights: [],
-      shrinkRingIndex: skycrashScaling.arenaRings,
+      shrinkRingIndex: gameMode === 'skyking' ? skykingScaling.arenaRings : skycrashScaling.arenaRings,
       skyballDurationMin: this.skyballDurationMin,
       skyballScore: { cyan: 0, orange: 0 },
       skyballClockMsRemaining: durationMs,
@@ -917,6 +948,12 @@ export class RoomClient {
       skyballKickoffEndEpoch: 0,
       skyballGoalBanner: null,
       boostPadRespawns: {},
+      skykingZone,
+      skykingScores,
+      skykingLeaderId: null,
+      skykingClockMsRemaining: SKYKING_MATCH_DURATION_MS,
+      skykingClockAnchorEpoch: 0,
+      skykingRespawnAt: {},
     };
 
     this.currentMatch = nextMatch;
@@ -1060,7 +1097,7 @@ export class RoomClient {
         selectedMode: this.selectedMode,
         skyballDurationMin: this.skyballDurationMin,
         players: [],
-        modeVotes: { skycrash: 0, skyball: 0 },
+        modeVotes: { skycrash: 0, skyball: 0, skyking: 0 },
         localVote: null,
         relaysConnected: relays.open,
         relaysTotal: relays.total,
@@ -1089,7 +1126,7 @@ export class RoomClient {
         selectedMode: this.selectedMode,
         skyballDurationMin: this.skyballDurationMin,
         players: [],
-        modeVotes: { skycrash: 0, skyball: 0 },
+        modeVotes: { skycrash: 0, skyball: 0, skyking: 0 },
         localVote: null,
         relaysConnected: relays.open,
         relaysTotal: relays.total,
@@ -1157,12 +1194,13 @@ export class RoomClient {
 
     const balancedTeams = assignBalancedTeams(candidates);
     const activeRoundId = this.currentMatch?.roundId ?? 0;
-    const modeVotes = { skycrash: 0, skyball: 0 };
+    const modeVotes = { skycrash: 0, skyball: 0, skyking: 0 };
     let localVote: GameMode | null = null;
 
     for (const c of candidates) {
       if (c.modeVote && c.modeVote.roundId === activeRoundId) {
         if (c.modeVote.mode === 'skyball') modeVotes.skyball++;
+        else if (c.modeVote.mode === 'skyking') modeVotes.skyking++;
         else modeVotes.skycrash++;
         if (c.id === this.selfId) {
           localVote = c.modeVote.mode;

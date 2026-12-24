@@ -282,24 +282,34 @@ export function stepCraftKinematics(
   const rz = -Math.sin(craft.yaw);
 
   // Clutch Edge-Save Emergency Thruster Burst:
-  // Press Boost (Space) or Quick-Flip (Q/F) while airborne past the rim (down to y > -6.5)
-  // or during knockback hitstun to kill outward momentum & lunge back onto the deck!
+  // Triggered when airborne past the rim (down to y > -6.5), OR during knockback near/heading off the edge
+  // (or anytime during knockback via explicit Quick-Flip Q/F / mobile SAVE button).
   let recoveryTriggered = false;
+  const projectedUnsafe =
+    inKnockback &&
+    (!arena.isSupported(craft.x + craft.vx * 0.35, craft.z + craft.vz * 0.35) ||
+      Math.hypot(craft.x, craft.z) > arena.getSafeRadiusEstimate() * 0.75);
+  const canRecover =
+    (!isGrounded && craft.y > -6.5) ||
+    projectedUnsafe ||
+    (input.quickFlip && inKnockback);
   const wantsRecovery = allowControls && (input.boost || input.quickFlip);
   if (
     wantsRecovery &&
-    ((!isGrounded && craft.y > -6.5) || inKnockback) &&
+    canRecover &&
     craft.stamina >= RECOVERY_DASH_STAMINA_COST &&
     nowMs >= craft.recoveryCooldownUntil
   ) {
     craft.knockbackUntil = 0;
     inKnockback = false;
-    // If falling off the rim, blend heading slightly inward toward the platform so recoveries feel heroic
+    // If falling off the rim, steer strongly back toward center even if knocked off backwards!
     const distFromCenter = Math.hypot(craft.x, craft.z) || 1;
     const toCenterX = -craft.x / distFromCenter;
     const toCenterZ = -craft.z / distFromCenter;
-    const lungeX = !isGrounded ? fx * 0.72 + toCenterX * 0.28 : fx;
-    const lungeZ = !isGrounded ? fz * 0.72 + toCenterZ * 0.28 : fz;
+    const dotCenter = fx * toCenterX + fz * toCenterZ;
+    const inwardWeight = dotCenter < 0.2 ? 0.72 : 0.35;
+    const lungeX = !isGrounded ? fx * (1 - inwardWeight) + toCenterX * inwardWeight : fx;
+    const lungeZ = !isGrounded ? fz * (1 - inwardWeight) + toCenterZ * inwardWeight : fz;
     const lLen = Math.hypot(lungeX, lungeZ) || 1;
 
     // Air-brake: cancel most outward velocity before applying emergency thruster impulse

@@ -1,10 +1,50 @@
 export type MatchPhase = 'lobby' | 'countdown' | 'playing' | 'gameover';
 
-export type GameMode = 'skycrash' | 'skyball';
+export type GameMode = 'skycrash' | 'skyball' | 'skyking';
 
 export type TeamId = 'cyan' | 'orange';
 
 export type SkyballDurationMin = 5 | 7;
+
+export type ShadowQuality = 'off' | 'low' | 'high';
+export type ParticleDensity = 'low' | 'medium' | 'high';
+export type ResolutionScale = 0.75 | 1 | 1.25 | 1.5;
+
+export interface GameSettings {
+  qualityPreset: QualityTier;
+  adaptiveQuality: boolean;
+  resolutionScale: ResolutionScale;
+  shadowQuality: ShadowQuality;
+  bloomEnabled: boolean;
+  bloomStrength: number; // 0..1.5
+  bloomThreshold: number; // 0.45..1.0
+  bloomRadius: number; // 0.1..1.0
+  emissiveIntensity: number; // 0.5..1.6 multiplier
+  exposure: number; // 0.75..1.35
+  rgbUnderglow: boolean;
+  particleDensity: ParticleDensity;
+  scanlines: boolean;
+  fov: number; // 55..85
+  cameraShake: number; // 0..1.5
+  hitStop: boolean;
+  showNametags: boolean;
+  showFps: boolean;
+  ballCamDefault: boolean;
+  masterVolume: number; // 0..100
+  muted: boolean;
+}
+
+export interface SkykingZoneState {
+  x: number;
+  z: number;
+  radius: number;
+  startedAtEpoch: number;
+  rotatesAtEpoch: number;
+  nextX: number;
+  nextZ: number;
+  holderId: string | null;
+  contested: boolean;
+}
 
 export interface SkycrashMatchScaling {
   participantCount: number;
@@ -131,7 +171,7 @@ export interface ActionCallout {
 
 export interface BallIndicatorState {
   visible: boolean;
-  angleRad: number; // screen angle pointing toward off-screen ball
+  angleRad: number; // screen angle pointing toward off-screen ball or SKYKING zone
   distance: number;
 }
 
@@ -163,8 +203,8 @@ export interface ScoreRow {
   isBot?: boolean;
   team?: TeamId;
   placement: number; // 1 = winner
-  knockouts: number; // KOs in SKYCRASH, Goals in SKYBALL
-  saves: number; // Goal saves in SKYBALL
+  knockouts: number; // KOs in SKYCRASH/SKYKING, Goals in SKYBALL
+  saves: number; // Goal saves in SKYBALL, Zone Points in SKYKING
   survivalSec: number; // Survival duration in SKYCRASH
   totalWins: number;
   alive: boolean;
@@ -175,6 +215,13 @@ export interface MvpHighlight {
   playerName: string;
   playerColor: string;
   statText: string;
+}
+
+export interface SkykingLeaderEntry {
+  id: string;
+  nickname: string;
+  color: string;
+  points: number;
 }
 
 export interface HudSnapshot {
@@ -229,6 +276,15 @@ export interface HudSnapshot {
   goalBanner: GoalBannerInfo | null;
   actionCallout: ActionCallout | null;
   winningTeam: TeamId | null;
+  // SKYKING (Neon Zone Control) state
+  skykingTimeRemaining: number;
+  skykingZoneShiftIn: number;
+  skykingTargetPoints: number;
+  skykingLocalPoints: number;
+  skykingInZone: boolean;
+  skykingZoneContested: boolean;
+  skykingRespawnIn: number;
+  skykingLeaders: SkykingLeaderEntry[];
   // Perf & victory
   fps: number;
   winnerId: string | null;

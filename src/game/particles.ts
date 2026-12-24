@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ParticleDensity } from '../types/game';
 import { resolveNeonHex } from './constants';
 
 interface Particle {
@@ -42,6 +43,7 @@ export class ParticleSystem {
   private ringCursor = 0;
   private wavePlaneGeo: THREE.PlaneGeometry;
   private scene: THREE.Scene;
+  private densityScale = 1.0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -169,6 +171,14 @@ export class ParticleSystem {
     }
   }
 
+  public setDensity(density: ParticleDensity): void {
+    this.densityScale = density === 'low' ? 0.45 : density === 'medium' ? 0.75 : 1.0;
+  }
+
+  private scaledCount(base: number, min = 1): number {
+    return Math.max(min, Math.round(base * this.densityScale));
+  }
+
   public emitBoostTrail(
     x: number,
     y: number,
@@ -178,12 +188,13 @@ export class ParticleSystem {
     superBoost: boolean,
     rgbAccentHex?: string
   ): void {
+    if (this.densityScale < 0.6 && Math.random() > 0.6) return;
     const bx = Math.sin(yaw);
     const bz = Math.cos(yaw);
     const px = Math.cos(yaw);
     const pz = -Math.sin(yaw);
 
-    const count = superBoost ? 3 : 2;
+    const count = this.scaledCount(superBoost ? 3 : 2, 1);
     for (let i = 0; i < count; i++) {
       const side = (i % 2 === 0 ? -0.36 : 0.36) + (Math.random() - 0.5) * 0.16;
       const trailCol = superBoost
@@ -215,7 +226,7 @@ export class ParticleSystem {
     colorB: string,
     intensity = 1
   ): void {
-    const count = Math.min(24, Math.floor(12 + intensity * 10));
+    const count = this.scaledCount(Math.min(24, Math.floor(12 + intensity * 10)), 5);
     for (let i = 0; i < count; i++) {
       const theta = Math.random() * Math.PI * 2;
       const speed = (6 + Math.random() * 13) * Math.max(0.7, intensity);
@@ -234,8 +245,9 @@ export class ParticleSystem {
   }
 
   public emitPickupBurst(x: number, y: number, z: number, colorHex: string): void {
-    for (let i = 0; i < 16; i++) {
-      const theta = (i / 16) * Math.PI * 2;
+    const count = this.scaledCount(16, 6);
+    for (let i = 0; i < count; i++) {
+      const theta = (i / count) * Math.PI * 2;
       const speed = 3.5 + Math.random() * 4.5;
       this.spawnOne(
         x,
@@ -252,7 +264,8 @@ export class ParticleSystem {
   }
 
   public emitEliminationBurst(x: number, y: number, z: number, colorHex: string): void {
-    for (let i = 0; i < 30; i++) {
+    const count = this.scaledCount(30, 12);
+    for (let i = 0; i < count; i++) {
       const theta = Math.random() * Math.PI * 2;
       const speed = 4 + Math.random() * 10;
       this.spawnOne(
@@ -269,8 +282,30 @@ export class ParticleSystem {
     }
   }
 
+  public emitZoneCaptureBurst(x: number, y: number, z: number, colorHex: string): void {
+    this.spawnShockwaveRing(x, y + 0.25, z, colorHex, 14);
+    const count = this.scaledCount(24, 10);
+    for (let i = 0; i < count; i++) {
+      const theta = (i / count) * Math.PI * 2;
+      const speed = 5 + Math.random() * 7;
+      this.spawnOne(
+        x + Math.cos(theta) * 1.4,
+        y + 0.4,
+        z + Math.sin(theta) * 1.4,
+        Math.cos(theta) * speed,
+        4.5 + Math.random() * 8.5,
+        Math.sin(theta) * speed,
+        i % 3 === 0 ? '#FCEE0A' : colorHex,
+        1.15 + Math.random() * 0.5,
+        0.55 + Math.random() * 0.25
+      );
+    }
+  }
+
   public emitBallTrail(x: number, y: number, z: number, colorHex: string, rgbAccentHex?: string): void {
-    for (let i = 0; i < 2; i++) {
+    if (this.densityScale < 0.6 && Math.random() > 0.6) return;
+    const count = this.scaledCount(2, 1);
+    for (let i = 0; i < count; i++) {
       this.spawnOne(
         x + (Math.random() - 0.5) * 1.1,
         y + (Math.random() - 0.5) * 1.1,
@@ -292,7 +327,8 @@ export class ParticleSystem {
 
     // Massive celebratory burst blasting back toward midfield
     const inwardZ = z > 0 ? -1 : 1;
-    for (let i = 0; i < 68; i++) {
+    const count = this.scaledCount(68, 28);
+    for (let i = 0; i < count; i++) {
       const theta = Math.random() * Math.PI * 2;
       const spread = 6 + Math.random() * 20;
       this.spawnOne(

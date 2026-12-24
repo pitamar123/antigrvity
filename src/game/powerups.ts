@@ -9,6 +9,7 @@ export interface PowerUpArtifactVisual {
   spinB: THREE.Object3D;
   sigil: THREE.Mesh;
   orb: PowerUpOrb;
+  setEmissiveMultiplier: (mult: number) => void;
   dispose: () => void;
 }
 
@@ -105,7 +106,10 @@ function getSharedArtifactAssets(): SharedArtifactAssets {
  * Creates bespoke sculpted 3D relics for all 5 power-ups with shared static geometries
  * and clean per-instance material disposal.
  */
-export function createPowerUpArtifact(orb: PowerUpOrb): PowerUpArtifactVisual {
+export function createPowerUpArtifact(
+  orb: PowerUpOrb,
+  emissiveMultiplier = 1.0
+): PowerUpArtifactVisual {
   const assets = getSharedArtifactAssets();
   const meta = POWERUP_META[orb.type];
   const accent = new THREE.Color(meta.color);
@@ -113,10 +117,11 @@ export function createPowerUpArtifact(orb: PowerUpOrb): PowerUpArtifactVisual {
   const root = new THREE.Group();
   root.position.set(orb.x, 1.38, orb.z);
 
+  const clampedMult = Math.max(0.35, Math.min(2.0, emissiveMultiplier));
   const crystalMat = new THREE.MeshStandardMaterial({
     color: accent,
     emissive: accent,
-    emissiveIntensity: 1.55,
+    emissiveIntensity: 1.55 * clampedMult,
     roughness: 0.16,
     metalness: 0.32,
   });
@@ -212,6 +217,9 @@ export function createPowerUpArtifact(orb: PowerUpOrb): PowerUpArtifactVisual {
     spinB,
     sigil,
     orb,
+    setEmissiveMultiplier: (mult: number) => {
+      crystalMat.emissiveIntensity = 1.55 * Math.max(0.35, Math.min(2.0, mult));
+    },
     dispose: () => {
       crystalMat.dispose();
       sigilMat.dispose();

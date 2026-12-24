@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Settings,
   Sparkles,
   Trophy,
   Users,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   computeSkycrashScaling,
+  computeSkykingScaling,
   getNeonSwatchBackground,
   isRgbChroma,
   MAX_PLAYERS,
@@ -64,6 +66,7 @@ interface LobbyScreenProps {
   onToggleMute: () => void;
   onQualityChange: (tier: QualityTier) => void;
   onToggleFps: () => void;
+  onOpenSettings: () => void;
 }
 
 const QUALITY_OPTIONS: Array<{ id: QualityTier; label: string }> = [
@@ -104,6 +107,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onToggleMute,
   onQualityChange,
   onToggleFps,
+  onOpenSettings,
 }) => {
   const [copied, setCopied] = useState(false);
   const canFullscreen =
@@ -114,9 +118,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     ? roomStatus.skyballDurationMin
     : skyballDurationMin;
   const canPickMode = !roomStatus.connected || roomStatus.isHost;
-  const previewScaling = computeSkycrashScaling(
-    roomStatus.connected ? Math.max(2, roomStatus.players.length) : soloSkycrashCount
-  );
+  const activePilotCount = roomStatus.connected
+    ? Math.max(2, roomStatus.players.length)
+    : soloSkycrashCount;
+  const previewScaling = computeSkycrashScaling(activePilotCount);
+  const previewSkyking = computeSkykingScaling(activePilotCount);
 
   const handleFullscreen = async () => {
     try {
@@ -161,7 +167,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <div className="pointer-events-auto flex flex-col items-start">
           <div className="cyber-cut-sm inline-flex items-center gap-2 border border-[#FCEE0A]/60 bg-[#07070D]/85 px-3 py-1 text-[10px] font-black tracking-[0.2em] text-[#FCEE0A] uppercase backdrop-blur-md sm:text-xs [@media(max-height:500px)]:hidden">
             <Sparkles className="h-3.5 w-3.5 text-[#00F0FF]" />
-            2077 EDITION // 2 GAMES · 5 NEON WORLDS · P2P
+            2077 EDITION // 3 GAMES · 5 NEON WORLDS · P2P
           </div>
           <div className="relative mt-1.5 inline-block [@media(max-height:500px)]:mt-0">
             <div className="pointer-events-none absolute -inset-x-4 -inset-y-2 bg-[radial-gradient(ellipse_at_center,rgba(7,7,13,0.86)_0%,rgba(7,7,13,0)_76%)]" />
@@ -170,8 +176,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </h1>
           </div>
           <p className="cyber-cut-sm mt-1.5 inline-block border border-[#00F0FF]/35 bg-[#07070D]/82 px-3 py-1 text-xs font-semibold text-white/90 backdrop-blur-md sm:text-sm [@media(max-height:500px)]:hidden">
-            Cyber-Arena Knockout &amp;{' '}
-            <span className="font-black text-[#00F0FF]">SKYBALL Rocket Soccer</span> // RGB Hover-Crafts
+            Knockout · <span className="font-black text-[#00F0FF]">SKYBALL Soccer</span> ·{' '}
+            <span className="font-black text-[#FF0055]">SKYKING Zone Control</span>
           </p>
         </div>
 
@@ -225,6 +231,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <span className="font-mono">{showFps ? `${fps} FPS` : 'FPS'}</span>
           </button>
 
+          {/* Visuals, Bloom & Graphics Settings Button */}
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title="Visuals, Bloom, Graphics & Audio Settings (ESC)"
+            className="cyber-cut-sm flex h-11 items-center gap-1.5 border border-[#FCEE0A]/60 bg-[#FCEE0A]/14 px-3 text-xs font-black tracking-wider text-[#FCEE0A] uppercase backdrop-blur-md transition hover:bg-[#FCEE0A]/25 active:scale-95"
+          >
+            <Settings className="h-4 w-4" />
+            <span className="hidden sm:inline">Settings</span>
+          </button>
+
           {canFullscreen && (
             <button
               type="button"
@@ -251,7 +268,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           {/* Animated RGB top light strip */}
           <div className="animate-rgb-bar absolute inset-x-0 top-0 h-[3px]" />
 
-          {/* Game Mode Switcher (SKYCRASH vs SKYBALL) */}
+          {/* 3-Game Mode Switcher (SKYCRASH vs SKYBALL vs SKYKING) */}
           <div className="mb-4">
             <div className="mb-1.5 flex items-center justify-between">
               <span className="text-[11px] font-black tracking-[0.2em] text-[#00F0FF] uppercase">
@@ -261,23 +278,23 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <span className="text-[10px] font-bold text-[#FCEE0A]">HOST LOCKED</span>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 disabled={!canPickMode}
                 onClick={() => onSelectMode('skycrash')}
-                className={`cyber-cut-sm flex flex-col items-start border px-3 py-2 text-left transition ${
+                className={`cyber-cut-sm flex flex-col items-start border px-2.5 py-2 text-left transition ${
                   activeMode === 'skycrash'
                     ? 'border-[#FCEE0A] bg-[#FCEE0A]/16 shadow-[0_0_20px_rgba(252,238,10,0.28)]'
                     : 'border-white/12 bg-[#0D0E1A]/85 hover:border-[#FCEE0A]/50'
                 } ${!canPickMode ? 'cursor-default opacity-85' : ''}`}
               >
-                <div className="flex items-center gap-1.5 text-xs font-black tracking-wider text-[#FCEE0A] uppercase">
-                  <Flame className="h-3.5 w-3.5" />
-                  SKYCRASH
+                <div className="flex items-center gap-1 text-[11px] font-black tracking-wider text-[#FCEE0A] uppercase">
+                  <Flame className="h-3.5 w-3.5 shrink-0" />
+                  CRASH
                 </div>
-                <div className="mt-0.5 text-[10px] font-semibold text-white/65">
-                  Arena Knockout
+                <div className="mt-0.5 text-[9px] font-semibold text-white/65">
+                  Knockout
                 </div>
               </button>
 
@@ -285,33 +302,66 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 type="button"
                 disabled={!canPickMode}
                 onClick={() => onSelectMode('skyball')}
-                className={`cyber-cut-sm flex flex-col items-start border px-3 py-2 text-left transition ${
+                className={`cyber-cut-sm flex flex-col items-start border px-2.5 py-2 text-left transition ${
                   activeMode === 'skyball'
                     ? 'border-[#00F0FF] bg-[#00F0FF]/16 shadow-[0_0_20px_rgba(0,240,255,0.28)]'
                     : 'border-white/12 bg-[#0D0E1A]/85 hover:border-[#00F0FF]/50'
                 } ${!canPickMode ? 'cursor-default opacity-85' : ''}`}
               >
-                <div className="flex items-center gap-1.5 text-xs font-black tracking-wider text-[#00F0FF] uppercase">
-                  <Trophy className="h-3.5 w-3.5" />
-                  SKYBALL
+                <div className="flex items-center gap-1 text-[11px] font-black tracking-wider text-[#00F0FF] uppercase">
+                  <Trophy className="h-3.5 w-3.5 shrink-0" />
+                  BALL
                 </div>
-                <div className="mt-0.5 text-[10px] font-semibold text-white/65">
-                  1.5× Rocket Soccer
+                <div className="mt-0.5 text-[9px] font-semibold text-white/65">
+                  3D Soccer
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={!canPickMode}
+                onClick={() => onSelectMode('skyking')}
+                className={`cyber-cut-sm flex flex-col items-start border px-2.5 py-2 text-left transition ${
+                  activeMode === 'skyking'
+                    ? 'border-[#FF0055] bg-[#FF0055]/18 shadow-[0_0_20px_rgba(255,0,85,0.34)]'
+                    : 'border-white/12 bg-[#0D0E1A]/85 hover:border-[#FF0055]/50'
+                } ${!canPickMode ? 'cursor-default opacity-85' : ''}`}
+              >
+                <div className="flex items-center gap-1 text-[11px] font-black tracking-wider text-[#FF0055] uppercase">
+                  <Crown className="h-3.5 w-3.5 shrink-0" />
+                  KING
+                </div>
+                <div className="mt-0.5 text-[9px] font-semibold text-white/65">
+                  Zone Hill
                 </div>
               </button>
             </div>
 
-            {/* SKYCRASH Dynamic Scaling Preview (with Solo 2P/5P/8P/10P selector!) */}
-            {activeMode === 'skycrash' && (
-              <div className="cyber-cut-sm mt-2.5 flex items-center justify-between gap-2 border border-[#FCEE0A]/35 bg-[#FCEE0A]/8 px-3 py-1.5">
+            {/* SKYCRASH / SKYKING Dynamic Scaling Preview (with Solo 2P/5P/8P/10P selector!) */}
+            {(activeMode === 'skycrash' || activeMode === 'skyking') && (
+              <div
+                className={`cyber-cut-sm mt-2.5 flex items-center justify-between gap-2 border px-3 py-1.5 ${
+                  activeMode === 'skyking'
+                    ? 'border-[#FF0055]/45 bg-[#FF0055]/10'
+                    : 'border-[#FCEE0A]/35 bg-[#FCEE0A]/8'
+                }`}
+              >
                 <div className="min-w-0">
-                  <div className="text-[10px] font-black tracking-wider text-[#FCEE0A] uppercase">
-                    {previewScaling.tierLabel} · {previewScaling.arenaRings} Rings
+                  <div
+                    className={`text-[10px] font-black tracking-wider uppercase ${
+                      activeMode === 'skyking' ? 'text-[#FF0055]' : 'text-[#FCEE0A]'
+                    }`}
+                  >
+                    {activeMode === 'skyking'
+                      ? `Neon Zone · ${previewSkyking.arenaRings} Rings · 100 Pts`
+                      : `${previewScaling.tierLabel} · ${previewScaling.arenaRings} Rings`}
                   </div>
                   <div className="text-[10px] font-medium text-white/65">
-                    {roomStatus.connected
-                      ? `${roomStatus.players.length} pilot${roomStatus.players.length === 1 ? '' : 's'} · up to ${previewScaling.maxActivePowerUps} powers`
-                      : `${previewScaling.tileCount} tiles · up to ${previewScaling.maxActivePowerUps} powers`}
+                    {activeMode === 'skyking'
+                      ? `2.5s respawns · up to ${previewSkyking.maxActivePowerUps} powers`
+                      : roomStatus.connected
+                        ? `${roomStatus.players.length} pilot${roomStatus.players.length === 1 ? '' : 's'} · up to ${previewScaling.maxActivePowerUps} powers`
+                        : `${previewScaling.tileCount} tiles · up to ${previewScaling.maxActivePowerUps} powers`}
                   </div>
                 </div>
                 {!roomStatus.connected && (
@@ -325,7 +375,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           onClick={() => onSelectSoloSkycrashCount(n)}
                           className={`border px-2 py-1 text-[10px] font-black transition ${
                             active
-                              ? 'border-[#FCEE0A] bg-[#FCEE0A] text-[#07070D]'
+                              ? activeMode === 'skyking'
+                                ? 'border-[#FF0055] bg-[#FF0055] text-white'
+                                : 'border-[#FCEE0A] bg-[#FCEE0A] text-[#07070D]'
                               : 'border-white/15 bg-[#0D0E1A] text-white/65 hover:border-[#00F0FF] hover:text-white'
                           }`}
                         >
@@ -514,13 +566,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 className={`cyber-cut-sm flex w-full items-center justify-center gap-2 border px-4 py-3 text-sm font-black tracking-wider uppercase transition active:scale-[0.98] ${
                   activeMode === 'skyball'
                     ? 'border-[#00F0FF]/70 bg-gradient-to-r from-[#00F0FF]/25 via-[#9D00FF]/25 to-[#FF6B00]/25 text-white shadow-[0_0_20px_rgba(0,240,255,0.22)] hover:border-[#00F0FF]'
-                    : 'border-[#FF0055]/75 bg-gradient-to-r from-[#FF0055]/25 via-[#9D00FF]/25 to-[#FCEE0A]/20 text-white shadow-[0_0_20px_rgba(255,0,85,0.24)] hover:border-[#FCEE0A]'
+                    : activeMode === 'skyking'
+                      ? 'border-[#FF0055]/80 bg-gradient-to-r from-[#FF0055]/30 via-[#9D00FF]/28 to-[#00F0FF]/24 text-white shadow-[0_0_22px_rgba(255,0,85,0.3)] hover:border-[#FF0055]'
+                      : 'border-[#FF0055]/75 bg-gradient-to-r from-[#FF0055]/25 via-[#9D00FF]/25 to-[#FCEE0A]/20 text-white shadow-[0_0_20px_rgba(255,0,85,0.24)] hover:border-[#FCEE0A]'
                 }`}
               >
                 <Bot className="h-4 w-4 text-[#00F0FF]" />
                 {activeMode === 'skyball'
                   ? 'Solo SKYBALL — 3v3 Rocket Soccer'
-                  : `Solo SKYCRASH — ${soloSkycrashCount} Pilots · ${previewScaling.tierLabel}`}
+                  : activeMode === 'skyking'
+                    ? `Solo SKYKING — ${soloSkycrashCount} Pilots · Neon Zone Hill`
+                    : `Solo SKYCRASH — ${soloSkycrashCount} Pilots · ${previewScaling.tierLabel}`}
               </button>
             </div>
           )}
@@ -734,7 +790,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     className="cyber-cut-sm flex w-full items-center justify-center gap-2 bg-[#FCEE0A] px-4 py-3 text-sm font-black tracking-wider text-[#07070D] uppercase shadow-[0_0_28px_rgba(252,238,10,0.48)] transition hover:brightness-110 active:scale-[0.98]"
                   >
                     <Play className="h-4 w-4 fill-[#07070D]" />
-                    Launch {activeMode === 'skyball' ? 'SKYBALL Match' : 'SKYCRASH Match'}
+                    Launch{' '}
+                    {activeMode === 'skyball'
+                      ? 'SKYBALL Match'
+                      : activeMode === 'skyking'
+                        ? 'SKYKING Match'
+                        : 'SKYCRASH Match'}
                   </button>
                   {roomStatus.players.length < 2 && (
                     <p className="text-center text-[11px] text-white/55">
@@ -746,7 +807,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <div className="cyber-cut-sm border border-[#00F0FF]/30 bg-[#0D0E1A] px-4 py-3 text-center text-xs font-bold tracking-wider text-white/75 uppercase">
                   Waiting for <span className="text-[#FCEE0A]">Host</span> to launch{' '}
                   <span className="text-[#00F0FF]">
-                    {activeMode === 'skyball' ? 'SKYBALL' : 'SKYCRASH'}
+                    {activeMode === 'skyball'
+                      ? 'SKYBALL'
+                      : activeMode === 'skyking'
+                        ? 'SKYKING'
+                        : 'SKYCRASH'}
                   </span>
                   …
                 </div>
@@ -758,7 +823,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         {/* Right-side compact How-to-Play floating tactical readout (desktop) */}
         <div className="cyber-cut pointer-events-auto relative hidden max-w-xs border border-[#FF0055]/40 bg-[#07070D]/82 p-4 text-xs text-white/80 backdrop-blur-md lg:block">
           <div className="font-display mb-2.5 text-xs font-black tracking-[0.16em] text-[#FCEE0A] uppercase">
-            // {activeMode === 'skyball' ? 'SKYBALL OPS' : 'SKYCRASH OPS'}
+            //{' '}
+            {activeMode === 'skyball'
+              ? 'SKYBALL OPS'
+              : activeMode === 'skyking'
+                ? 'SKYKING OPS'
+                : 'SKYCRASH OPS'}
           </div>
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
@@ -789,6 +859,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 SHIFT / E
               </span>
             </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-white/65">Visuals &amp; Bloom</span>
+              <span className="border border-[#FCEE0A]/45 bg-[#FCEE0A]/12 px-2 py-0.5 font-mono text-[11px] font-bold text-[#FCEE0A]">
+                ESC
+              </span>
+            </div>
           </div>
           <div className="mt-3.5 space-y-2 border-t border-white/10 pt-3 text-[11px] leading-relaxed text-white/70">
             {activeMode === 'skyball' ? (
@@ -805,6 +881,23 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <p>
                   5m / 7m regulation, slow-mo goal replays &amp;{' '}
                   <span className="font-bold text-[#FF0055]">Sudden-Death Overtime</span>.
+                </p>
+              </>
+            ) : activeMode === 'skyking' ? (
+              <>
+                <p>
+                  <span className="font-bold text-[#FF0055]">Neon Zone Control:</span> Hold the glowing
+                  capture ring (+15 pts/s solo, +7 contested) — first to{' '}
+                  <span className="font-bold text-[#FCEE0A]">100 PTS</span> wins!
+                </p>
+                <p>
+                  <span className="font-bold text-[#00F0FF]">20s Zone Shifts:</span> Watch for the yellow
+                  ghost beacon 4.5s early to pre-rotate before rivals!
+                </p>
+                <p>
+                  <span className="font-bold text-[#FCEE0A]">Crown Hunt &amp; Respawns:</span> Fast 2.5s
+                  respawns with spawn shield — Ring Out the Crown Leader for{' '}
+                  <span className="font-bold text-[#39FF14]">+18 REGICIDE</span>!
                 </p>
               </>
             ) : (

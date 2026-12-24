@@ -303,6 +303,8 @@ export class SkyballStadium {
   private trimMat: THREE.MeshStandardMaterial;
   private pylonMat: THREE.MeshStandardMaterial;
   private goalLineMats: THREE.MeshBasicMaterial[] = [];
+  private goalFrameMats: THREE.MeshStandardMaterial[] = [];
+  private goalFloorMats: THREE.MeshStandardMaterial[] = [];
   private powerUpRingMat: THREE.MeshStandardMaterial;
   private bigBoostOrbMat: THREE.MeshStandardMaterial;
   private smallBoostMat: THREE.MeshStandardMaterial;
@@ -313,6 +315,7 @@ export class SkyballStadium {
   private ownedMats: THREE.Material[] = [];
   private powerUpRings: THREE.Mesh[] = [];
   private boostPadVisuals: BoostPadVisual[] = [];
+  private emissiveMultiplier = 1.0;
 
   constructor(scene: THREE.Scene, initialMap?: MapDefinition) {
     const mapDef = initialMap ?? getMapDefinition(DEFAULT_LOBBY_MAP_ID);
@@ -622,11 +625,12 @@ export class SkyballStadium {
       new THREE.MeshStandardMaterial({
         color: colorHex,
         emissive: colorHex,
-        emissiveIntensity: 1.65,
+        emissiveIntensity: 1.65 * this.emissiveMultiplier,
         roughness: 0.22,
         metalness: 0.65,
       })
     );
+    this.goalFrameMats.push(frameMat);
 
     const netMat = this.trackMat(
       new THREE.MeshBasicMaterial({
@@ -643,11 +647,12 @@ export class SkyballStadium {
       new THREE.MeshStandardMaterial({
         color: TEAM_COLORS[team].dark,
         emissive: colorHex,
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.35 * this.emissiveMultiplier,
         roughness: 0.5,
         metalness: 0.4,
       })
     );
+    this.goalFloorMats.push(floorMat);
 
     const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.38, 0.44, gh, 10));
     const leftPost = new THREE.Mesh(postGeo, frameMat);
@@ -778,12 +783,12 @@ export class SkyballStadium {
     const orangeList = entries.filter((e) => e.team === 'orange');
 
     const slots: Array<[number, number]> = [
-      [0, 17.5], // Striker
-      [-14.5, 26.0], // Left Wing / Midfielder
-      [14.5, 26.0], // Right Wing / Midfielder
-      [0, 44.5], // Goalie / Sweeper
-      [-9.0, 36.5],
-      [9.0, 36.5],
+      [0, 17.5], // Slot 0: Center Striker (closest to kickoff ball)
+      [-14.5, 26.0], // Slot 1: Left Midfielder / Winger
+      [0, 44.5], // Slot 2: Dedicated Goalie / Sweeper (back-center defending net!)
+      [14.5, 26.0], // Slot 3: Right Midfielder / Winger
+      [-9.0, 36.5], // Slot 4: Left Support Striker
+      [9.0, 36.5], // Slot 5: Right Support Midfielder
     ];
 
     cyanList.forEach((p, idx) => {
@@ -811,6 +816,22 @@ export class SkyballStadium {
     this.trimMat.emissive.set(mapDef.badgeColor);
   }
 
+  public setEmissiveMultiplier(mult: number): void {
+    this.emissiveMultiplier = Math.max(0.35, Math.min(2.0, mult));
+    this.pitchMat.emissiveIntensity = 0.34 * this.emissiveMultiplier;
+    this.bankRampMat.emissiveIntensity = 0.65 * this.emissiveMultiplier;
+    this.trimMat.emissiveIntensity = 1.95 * this.emissiveMultiplier;
+    this.powerUpRingMat.emissiveIntensity = 1.85 * this.emissiveMultiplier;
+    this.bigBoostOrbMat.emissiveIntensity = 2.35 * this.emissiveMultiplier;
+    this.smallBoostMat.emissiveIntensity = 1.9 * this.emissiveMultiplier;
+    for (const mat of this.goalFrameMats) {
+      mat.emissiveIntensity = 1.65 * this.emissiveMultiplier;
+    }
+    for (const mat of this.goalFloorMats) {
+      mat.emissiveIntensity = 0.35 * this.emissiveMultiplier;
+    }
+  }
+
   public setVisible(visible: boolean): void {
     this.group.visible = visible;
   }
@@ -822,7 +843,7 @@ export class SkyballStadium {
   ): void {
     if (!this.group.visible) return;
     this.barrierTex.offset.x = (elapsedSec * 0.11) % 1;
-    this.trimMat.emissiveIntensity = 1.75 + Math.sin(elapsedSec * 3.8) * 0.35;
+    this.trimMat.emissiveIntensity = (1.75 + Math.sin(elapsedSec * 3.8) * 0.35) * this.emissiveMultiplier;
     const pulse = 0.16 + Math.sin(elapsedSec * 3.4) * 0.06;
     for (const mat of this.goalLineMats) {
       mat.opacity = pulse;
