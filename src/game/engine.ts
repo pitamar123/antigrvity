@@ -264,6 +264,8 @@ export class SkycrashEngine {
   private mvpHighlights: MvpHighlight[] = [];
   private sharedMatchState: SharedMatchState | null = null;
   private livePlayerIds = new Set<string>();
+  private lastRemotePoseAt = new Map<string, number>();
+  private peerMissingSince = new Map<string, number>();
   private localElimSent = false;
 
   // Camera & Live Visual/Audio Settings state
@@ -784,6 +786,12 @@ export class SkycrashEngine {
     this.isHost = isHost;
     this.sharedMatchState = matchState;
     this.livePlayerIds = new Set(players.map((p) => p.id));
+    const syncNowPerf = performance.now();
+    for (const [pid, lastAt] of this.lastRemotePoseAt.entries()) {
+      if (syncNowPerf - lastAt <= 3500) {
+        this.livePlayerIds.add(pid);
+      }
+    }
 
     if (!matchState || matchState.phase === 'lobby') {
       if (this.mode === 'multiplayer' && this.phase !== 'lobby') {
@@ -984,7 +992,21 @@ export class SkycrashEngine {
         this.publishHostState(effectiveState);
       }
 
-      // Update profiles (e.g., host badge migration)
+      // Update profiles (e.g., host badge migration) and dynamically spawn any spawnOrder actor
+      // that arrived slightly after roundId changed (e.g., countdown join or slow profile sync).
+      const profileById = new Map(players.map((p) => [p.id, p]));
+      for (const id of effectiveState.spawnOrder) {
+        if (!this.crafts.has(id)) {
+          const fallbackProfile: PlayerProfile = profileById.get(id) ?? {
+            id,
+            nickname: `Pilot-${id.slice(0, 4)}`,
+            color: '#00F0FF',
+            joinedAt: Date.now(),
+            team: effectiveState.teams?.[id],
+          };
+          this.spawnLateRoundActor(id, fallbackProfile, effectiveState);
+        }
+      }
       for (const p of players) {
         const team = effectiveState.teams?.[p.id] ?? p.team ?? this.teamById.get(p.id);
         const effColor = this.activeGameMode === 'skyball' && team ? TEAM_COLORS[team].hex : p.color;
@@ -996,17 +1018,29 @@ export class SkycrashEngine {
       }
     }
 
-    // Purge ghost crafts of disconnected peers immediately across ALL 3 game modes!
+    // Graceful ghost-craft cleanup: keep peers visible while they are either in livePlayerIds OR
+    // actively sending poses; only hide crafts after 3.5s of confirmed absence so brief WebRTC
+    // blips or snapshot races never make remote players vanish on the Host.
+    const nowPerf = performance.now();
     if (this.livePlayerIds.size > 0) {
       for (const [id, craft] of this.crafts.entries()) {
         if (id === this.localPlayerId) continue;
-        if (!this.livePlayerIds.has(id)) {
-          craft.alive = false;
-          craft.y = -100;
-          craft.vx = 0;
-          craft.vz = 0;
-          this.skykingRespawnAt.delete(id);
-          this.interpolator.remove(id);
+        const lastPose = this.lastRemotePoseAt.get(id) ?? 0;
+        const recentlyHeard = lastPose > 0 && nowPerf - lastPose <= 3500;
+        if (this.livePlayerIds.has(id) || recentlyHeard) {
+          this.peerMissingSince.delete(id);
+        } else {
+          const missingSince = this.peerMissingSince.get(id);
+          if (missingSince === undefined) {
+            this.peerMissingSince.set(id, nowPerf);
+          } else if (nowPerf - missingSince >= 3500) {
+            craft.alive = false;
+            craft.y = -100;
+            craft.vx = 0;
+            craft.vz = 0;
+            this.skykingRespawnAt.delete(id);
+            this.interpolator.remove(id);
+          }
         }
       }
     }
@@ -1137,10 +1171,51 @@ export class SkycrashEngine {
     this.emitHudNow();
   }
 
+  private isPeerDisconnectedGraceExpired(id: string, nowPerf: number): boolean {
+    if (id === this.localPlayerId) return false;
+    const lastPose = this.lastRemotePoseAt.get(id) ?? 0;
+    if (lastPose > 0 && nowPerf - lastPose <= 3500) {
+      this.peerMissingSince.delete(id);
+      return false;
+    }
+    if (this.livePlayerIds.size === 0 || this.livePlayerIds.has(id)) {
+      this.peerMissingSince.delete(id);
+      return false;
+    }
+    const missingSince = this.peerMissingSince.get(id);
+    if (missingSince === undefined) {
+      this.peerMissingSince.set(id, nowPerf);
+      return false;
+    }
+    return nowPerf - missingSince >= 3500;
+  }
+
   public receiveRemotePose(playerId: string, pose: PosePacket): void {
-    if (playerId === this.localPlayerId) return;
-    if (this.livePlayerIds.size > 0 && !this.livePlayerIds.has(playerId)) return;
-    this.interpolator.push(playerId, pose, performance.now());
+    if (!playerId || playerId === this.localPlayerId) return;
+    const nowPerf = performance.now();
+    // Live WebRTC pose proves this peer is connected — self-heal presence & cancel any pending purge!
+    this.lastRemotePoseAt.set(playerId, nowPerf);
+    this.peerMissingSince.delete(playerId);
+    this.livePlayerIds.add(playerId);
+
+    // If this peer is in the active round's spawnOrder but somehow missed initial actor setup, spawn them now
+    if (
+      this.mode === 'multiplayer' &&
+      this.sharedMatchState &&
+      !this.crafts.has(playerId) &&
+      this.sharedMatchState.spawnOrder.includes(playerId)
+    ) {
+      const existingProfile = this.profiles.get(playerId) ?? {
+        id: playerId,
+        nickname: `Pilot-${playerId.slice(0, 4)}`,
+        color: '#00F0FF',
+        joinedAt: Date.now(),
+        team: this.sharedMatchState.teams?.[playerId],
+      };
+      this.spawnLateRoundActor(playerId, existingProfile, this.sharedMatchState);
+    }
+
+    this.interpolator.push(playerId, pose, nowPerf);
   }
 
   public receiveBallSync(tuple: CompactBallTuple): void {
@@ -1343,10 +1418,30 @@ export class SkycrashEngine {
     teamsMap: Record<string, TeamId> = {}
   ): void {
     const profileMap = new Map(players.map((p) => [p.id, p]));
-    const orderedIds = spawnOrder.filter((id) => profileMap.has(id));
+    const orderedIds: string[] = [];
+    const seen = new Set<string>();
+    // Always honor EVERY ID in spawnOrder (even if its profileState hasn't arrived yet!)
+    // so neither Host nor Joiners can ever silently omit another player's craft/rig.
+    for (const id of spawnOrder) {
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      orderedIds.push(id);
+      if (!profileMap.has(id)) {
+        profileMap.set(id, {
+          id,
+          nickname: `Pilot-${id.slice(0, 4)}`,
+          color: '#00F0FF',
+          joinedAt: Date.now(),
+          team: teamsMap[id],
+        });
+      }
+    }
     if (!strict) {
       for (const p of players) {
-        if (!orderedIds.includes(p.id)) orderedIds.push(p.id);
+        if (!seen.has(p.id)) {
+          seen.add(p.id);
+          orderedIds.push(p.id);
+        }
       }
     }
 
@@ -1435,6 +1530,79 @@ export class SkycrashEngine {
     });
   }
 
+  /** Spawns a craft + rig for a spawnOrder participant added during countdown or recovered from a profile race. */
+  private spawnLateRoundActor(
+    id: string,
+    rawProfile: PlayerProfile,
+    state: SharedMatchState
+  ): void {
+    if (this.crafts.has(id)) return;
+    const isSkyball = this.activeGameMode === 'skyball';
+    const idx = Math.max(0, state.spawnOrder.indexOf(id));
+    const team: TeamId | undefined = isSkyball
+      ? state.teams?.[id] ?? rawProfile.team ?? (idx % 2 === 0 ? 'cyan' : 'orange')
+      : rawProfile.team;
+    if (isSkyball && team) {
+      this.teamById.set(id, team);
+    }
+    const displayColor = isSkyball && team ? TEAM_COLORS[team].hex : rawProfile.color;
+    const profile: PlayerProfile = { ...rawProfile, color: displayColor, team };
+    this.profiles.set(id, profile);
+
+    let sp: { x: number; z: number; yaw: number };
+    if (isSkyball) {
+      const entries = state.spawnOrder.map((pid, pIdx) => ({
+        id: pid,
+        team: state.teams?.[pid] ?? this.teamById.get(pid) ?? (pIdx % 2 === 0 ? 'cyan' : 'orange'),
+      }));
+      const spawns = this.stadium.getKickoffSpawns(entries);
+      sp = spawns.get(id) ?? { x: 0, z: team === 'orange' ? 14 : -14, yaw: team === 'orange' ? 0 : Math.PI };
+    } else {
+      const spawns = this.arena.getSpawnPoints(Math.max(state.spawnOrder.length, this.crafts.size + 1));
+      sp = spawns[idx % spawns.length] ?? { x: 0, z: 0, yaw: 0 };
+    }
+
+    const craft = createCraftKinematics(id, sp.x, sp.z, sp.yaw);
+    if (this.activeGameMode === 'skycrash' && state.eliminatedIds.includes(id)) {
+      craft.alive = false;
+      craft.y = -100;
+    }
+    this.crafts.set(id, craft);
+
+    const mapDef = getMapDefinition(this.activeMapId);
+    const rig = new HoverCraftRig(
+      profile.nickname,
+      displayColor,
+      Boolean(profile.isHost),
+      !isSkyball,
+      mapDef.craftStyle
+    );
+    rig.setNametagVisible(this.settings.showNametags && id !== this.localPlayerId);
+    rig.setEmissiveMultiplier(this.settings.emissiveIntensity);
+    rig.setUnderGlowEnabled(this.settings.rgbUnderglow);
+    rig.updateVisuals({
+      x: craft.x,
+      y: craft.y,
+      z: craft.z,
+      yaw: craft.yaw,
+      pitch: 0,
+      roll: 0,
+      boosting: false,
+      superBoost: false,
+      shield: false,
+      heavyArmor: false,
+      anchor: false,
+      alive: craft.alive,
+      elapsed: this.elapsedSec,
+    });
+    this.scene.add(rig.root);
+    this.rigs.set(id, rig);
+
+    if (id === this.localPlayerId) {
+      this.snapCameraBehindLocal();
+    }
+  }
+
   private fillScratchCrafts(): CraftKinematics[] {
     this.scratchCraftList.length = 0;
     for (const c of this.crafts.values()) {
@@ -1493,6 +1661,8 @@ export class SkycrashEngine {
     this.bots.clear();
     this.skyballBots.clear();
     this.teamById.clear();
+    this.lastRemotePoseAt.clear();
+    this.peerMissingSince.clear();
     this.arenaEvents.clear();
     this.syncOrbVisuals([]);
   }
@@ -2460,10 +2630,14 @@ export class SkycrashEngine {
     if (!this.sharedMatchState) return;
     const sc = this.skycrashScaling;
 
-    // Disconnected players are eliminated so the round can still end with a winner
+    // Disconnected players are eliminated after a 3.5s grace window so brief blips never kill live peers
+    const nowPerf = performance.now();
     if (this.livePlayerIds.size > 0) {
       for (const id of this.sharedMatchState.spawnOrder) {
-        if (!this.livePlayerIds.has(id) && !this.sharedMatchState.eliminatedIds.includes(id)) {
+        if (
+          this.isPeerDisconnectedGraceExpired(id, nowPerf) &&
+          !this.sharedMatchState.eliminatedIds.includes(id)
+        ) {
           this.hostRegisterElimination(id, null);
           return;
         }
@@ -2789,7 +2963,7 @@ export class SkycrashEngine {
       // Sample remote players from interpolator
       for (const [id, craft] of this.crafts.entries()) {
         if (id === this.localPlayerId) continue;
-        if (this.livePlayerIds.size > 0 && !this.livePlayerIds.has(id)) continue;
+        if (this.isPeerDisconnectedGraceExpired(id, nowPerf)) continue;
         const sampled = this.interpolator.sample(id, nowPerf);
         if (sampled) {
           craft.x = sampled.x;
@@ -3638,7 +3812,7 @@ export class SkycrashEngine {
       // Sample remote players
       for (const [id, craft] of this.crafts.entries()) {
         if (id === this.localPlayerId) continue;
-        if (this.livePlayerIds.size > 0 && !this.livePlayerIds.has(id)) continue;
+        if (this.isPeerDisconnectedGraceExpired(id, nowPerf)) continue;
         const sampled = this.interpolator.sample(id, nowPerf);
         if (sampled) {
           craft.x = sampled.x;
@@ -3730,12 +3904,13 @@ export class SkycrashEngine {
   private stepAuthoritativeSkykingDirector(dt: number, nowEpoch: number): void {
     if (!this.skykingZone) return;
     let forcePublish = false;
+    const nowPerf = performance.now();
 
     // 1. Check which living, on-deck pilots are inside the active Neon Capture Zone
     const insideIds: string[] = [];
     for (const craft of this.crafts.values()) {
       if (!craft.alive || craft.y < -1.0) continue;
-      if (this.mode === 'multiplayer' && this.livePlayerIds.size > 0 && !this.livePlayerIds.has(craft.id)) {
+      if (this.mode === 'multiplayer' && this.isPeerDisconnectedGraceExpired(craft.id, nowPerf)) {
         continue;
       }
       const d = Math.hypot(craft.x - this.skykingZone.x, craft.z - this.skykingZone.z);

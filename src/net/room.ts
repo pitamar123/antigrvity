@@ -1,4 +1,5 @@
 import {
+  createUserIdentity,
   getRelaySockets,
   joinRoom,
   setRelayConnectivity,
@@ -6,6 +7,7 @@ import {
   type Room,
   type SharedState,
   type Unsubscribe,
+  type UserIdentity,
   type UserState,
 } from 'trystero';
 import {
@@ -175,6 +177,12 @@ export class RoomClient {
   private lastMapId: MapId | null = null;
   private lastError: string | null = null;
 
+  // Stable per-tab identity (distinct across tabs, preserved across reconnects)
+  private sessionIdentity: UserIdentity | null = null;
+  // Live WebRTC packet/profile activity fallback so active senders are never dropped from roster
+  private recentPeerActivityAt = new Map<string, number>();
+  private roomJoinedAtPerf = 0;
+
   // Connection health, searching & auto-reconnect state
   private joinSeq = 0;
   private searchStartedAt = 0;
@@ -222,12 +230,20 @@ export class RoomClient {
 
   private handleWindowOnline = (): void => {
     if (!this.roomCode || this.status === 'idle') return;
-    this.reconnecting = true;
     try {
       setRelayConnectivity('online');
     } catch {
       // Ignore if unavailable
     }
+    const remoteCount = this.room ? Object.keys(this.room.getUsers()).length : 0;
+    const inActiveMatch = Boolean(this.currentMatch && this.currentMatch.phase !== 'lobby');
+    // Never tear down a live WebRTC match or connected peer mesh on a transient online event!
+    if (remoteCount > 0 || inActiveMatch) {
+      this.reconnecting = false;
+      this.emitStatus();
+      return;
+    }
+    this.reconnecting = true;
     this.emitStatus();
     void this.openRoomAttempt(
       this.roomCode,
@@ -346,11 +362,21 @@ export class RoomClient {
       // Ignore if unavailable
     }
 
+    // 2.5. Create a stable per-tab identity once so reconnects keep the same userId while multiple tabs stay distinct
+    if (!this.sessionIdentity) {
+      try {
+        this.sessionIdentity = await createUserIdentity();
+      } catch {
+        this.sessionIdentity = null;
+      }
+      if (seq !== this.joinSeq) return;
+    }
+
     const room = joinRoom(
       {
         appId: TRYSTERO_APP_ID,
         maxUsers: MAX_PLAYERS,
-        identity: 'none',
+        identity: this.sessionIdentity ?? 'none',
         relayConfig: {
           redundancy: RELAY_REDUNDANCY,
           warnOnRelayFailure: false,
@@ -364,7 +390,7 @@ export class RoomClient {
     this.room = room;
 
     const profileState = room.makeUserState<UserProfilePayload>('profile', null);
-    const matchState = room.makeState<SharedMatchState>('match', null);
+    const matchState = room.makeState<SharedMatchState>('match', null, { maxBytes: 65536 });
     const poseAction = room.makeAction<CompactPoseTuple | PosePacket>('pose');
     const ballAction = room.makeAction<CompactBallTuple>('ball');
     const eventAction = room.makeAction<GameNetEvent>('event');
@@ -400,18 +426,28 @@ export class RoomClient {
     );
 
     this.unsubs.push(
-      room.onUserJoin(() => {
-        if (this.room !== room) return;
-        this.markPeerActivity();
-        this.checkHostMigration();
-        this.emitStatus();
-        this.ensureClockSyncSchedule();
-      })
+      room.onUserJoin(
+        (ctx) => {
+          if (this.room !== room) return;
+          if (ctx.userId && ctx.userId !== this.selfId) {
+            this.recentPeerActivityAt.set(ctx.userId, performance.now());
+          }
+          this.markPeerActivity();
+          this.checkHostMigration();
+          if (ctx.userId) {
+            this.maybeAdmitPeerDuringCountdown(ctx.userId);
+          }
+          this.emitStatus();
+          this.ensureClockSyncSchedule();
+        },
+        { replay: true }
+      )
     );
 
     this.unsubs.push(
       room.onUserLeave((ctx) => {
         if (this.room !== room) return;
+        this.recentPeerActivityAt.delete(ctx.userId);
         this.peerRttByUserId.delete(ctx.userId);
         this.checkHostMigration();
         this.emitStatus();
@@ -423,8 +459,10 @@ export class RoomClient {
       profileState.onChange(
         (_val, ctx) => {
           if (this.room !== room) return;
-          if (!ctx.self) {
+          if (!ctx.self && ctx.userId) {
+            this.recentPeerActivityAt.set(ctx.userId, performance.now());
             this.markPeerActivity();
+            this.maybeAdmitPeerDuringCountdown(ctx.userId);
           }
           this.checkHostMigration();
           this.emitStatus();
@@ -454,18 +492,32 @@ export class RoomClient {
 
     this.unsubs.push(
       poseAction.onMessage((rawPose, ctx) => {
+        if (this.room !== room) return;
+        if (ctx.userId && ctx.userId !== this.selfId) {
+          const wasTracked = this.recentPeerActivityAt.has(ctx.userId);
+          this.recentPeerActivityAt.set(ctx.userId, performance.now());
+          if (!wasTracked) {
+            this.markPeerActivity();
+            this.emitStatus();
+          }
+        }
         this.callbacks.onRemotePose(ctx.userId, unpackPose(rawPose));
       })
     );
 
     this.unsubs.push(
       ballAction.onMessage((tuple) => {
+        if (this.room !== room) return;
         this.callbacks.onBallSync(tuple);
       })
     );
 
     this.unsubs.push(
       eventAction.onMessage((evt, ctx) => {
+        if (this.room !== room) return;
+        if (ctx.userId && ctx.userId !== this.selfId) {
+          this.recentPeerActivityAt.set(ctx.userId, performance.now());
+        }
         if (evt.kind === 'clock_ping') {
           this.handleClockPing(evt, ctx.userId);
           return;
@@ -500,9 +552,49 @@ export class RoomClient {
     }
 
     this.startStatusPolling();
+    this.roomJoinedAtPerf = performance.now();
     this.checkHostMigration();
     this.emitStatus();
     this.ensureClockSyncSchedule();
+  }
+
+  /**
+   * If a peer finishes handshaking during the 3-second pre-match countdown (right after Host tapped Launch),
+   * admit them cleanly onto the starting grid so nobody gets stranded as a spectator on round start.
+   * Never admits players once phase === 'playing' (preserves strict no-respawn SKYCRASH rules).
+   */
+  private maybeAdmitPeerDuringCountdown(userId: string): void {
+    if (!this.currentMatch || this.currentMatch.phase !== 'countdown') return;
+    if (!this.matchState || !this.selfId) return;
+    if (this.currentMatch.spawnOrder.includes(userId)) return;
+    const snap = this.getSnapshot();
+    if (!snap.isHost) return;
+    if (this.currentMatch.spawnOrder.length >= MAX_PLAYERS) return;
+
+    const nextSpawnOrder = [...this.currentMatch.spawnOrder, userId];
+    const nextTeams = { ...this.currentMatch.teams };
+    const joinedPlayer = snap.players.find((p) => p.id === userId);
+    if (!nextTeams[userId]) {
+      let cyan = 0;
+      let orange = 0;
+      for (const t of Object.values(nextTeams)) {
+        if (t === 'cyan') cyan++;
+        else orange++;
+      }
+      nextTeams[userId] = joinedPlayer?.team ?? (cyan <= orange ? 'cyan' : 'orange');
+    }
+    const nextSkykingScores = this.currentMatch.skykingScores
+      ? { ...this.currentMatch.skykingScores, [userId]: 0 }
+      : undefined;
+
+    const nextMatch: SharedMatchState = {
+      ...this.currentMatch,
+      spawnOrder: nextSpawnOrder,
+      teams: nextTeams,
+      skykingScores: nextSkykingScores,
+    };
+    this.currentMatch = nextMatch;
+    void this.matchState.set(nextMatch).catch(() => {});
   }
 
   private markPeerActivity(): void {
@@ -511,6 +603,9 @@ export class RoomClient {
       this.reconnecting = false;
       this.searchTimedOut = false;
       this.lastError = null;
+      if (this.roomJoinedAtPerf === 0) {
+        this.roomJoinedAtPerf = performance.now();
+      }
     }
   }
 
@@ -533,14 +628,26 @@ export class RoomClient {
     }
     this.lastKnownHostId = snap.hostId;
 
+    // Wait 3s after initial join before a non-creator can claim hostId (prevents premature takeover
+    // when Joiner 2 finishes handshaking with Joiner 1 a fraction of a second before Host!).
+    const canAdoptHost =
+      this.isCreator ||
+      (this.roomJoinedAtPerf > 0 && performance.now() - this.roomJoinedAtPerf >= 3000);
+
     // If we just became host while a match state exists with an older hostId, adopt it immediately!
-    if (snap.isHost && this.matchState && this.currentMatch && this.currentMatch.hostId !== this.selfId) {
+    if (
+      canAdoptHost &&
+      snap.isHost &&
+      this.matchState &&
+      this.currentMatch &&
+      this.currentMatch.hostId !== this.selfId
+    ) {
       const migrated: SharedMatchState = {
         ...this.currentMatch,
         hostId: this.selfId,
       };
       this.currentMatch = migrated;
-      void this.matchState.set(migrated);
+      void this.matchState.set(migrated).catch(() => {});
     }
   }
 
@@ -581,24 +688,29 @@ export class RoomClient {
 
       const remoteCount = Object.keys(this.room.getUsers()).length;
       const { open } = this.getRelayCounts();
+      const inActiveMatch = Boolean(this.currentMatch && this.currentMatch.phase !== 'lobby');
 
       if (this.status === 'searching' && remoteCount > 0) {
         this.markPeerActivity();
       }
 
-      // Detect dropped relays while connected & auto-heal
+      // Detect dropped relays while connected & auto-heal NON-DESTRUCTIVELY when peers/match are active!
       if (this.status === 'connected') {
         if (open === 0 && navigator.onLine !== false) {
           this.zeroRelayTicks++;
-          if (this.zeroRelayTicks >= 3 && !this.reconnecting) {
-            this.reconnecting = true;
+          if (this.zeroRelayTicks >= 3) {
+            if (remoteCount === 0) {
+              this.reconnecting = true;
+            }
             try {
               setRelayConnectivity('online');
             } catch {
               // Ignore
             }
           }
-          if (this.zeroRelayTicks >= 7) {
+          // Only rebuild the room if we are alone in the lobby with 0 relays for 12+ seconds
+          // (never tear down an active WebRTC peer mesh or live match!).
+          if (this.zeroRelayTicks >= 12 && remoteCount === 0 && !inActiveMatch) {
             this.zeroRelayTicks = 0;
             void this.openRoomAttempt(
               this.roomCode,
@@ -856,7 +968,7 @@ export class RoomClient {
       boostPadRespawns: {},
     };
     this.currentMatch = nextMatch;
-    void this.matchState.set(nextMatch);
+    void this.matchState.set(nextMatch).catch(() => {});
   }
 
   public startMatch(modeOverride?: GameMode): void {
@@ -957,7 +1069,7 @@ export class RoomClient {
     };
 
     this.currentMatch = nextMatch;
-    void this.matchState.set(nextMatch);
+    void this.matchState.set(nextMatch).catch(() => {});
     this.emitStatus();
   }
 
@@ -971,7 +1083,7 @@ export class RoomClient {
   public publishMatchState(next: SharedMatchState): void {
     if (!this.matchState) return;
     this.currentMatch = next;
-    void this.matchState.set(next);
+    void this.matchState.set(next).catch(() => {});
     this.emitStatus();
   }
 
@@ -997,11 +1109,11 @@ export class RoomClient {
       evt.kind === 'clock_pong'
     ) {
       const users = this.room.getUsers();
-      if (!users[evt.targetId]) return;
+      if (!users[evt.targetId] && !this.recentPeerActivityAt.has(evt.targetId)) return;
       void this.eventAction.send(evt, { target: evt.targetId }).catch(() => {});
     } else if (evt.kind === 'pickup_granted') {
       const users = this.room.getUsers();
-      if (!users[evt.playerId]) return;
+      if (!users[evt.playerId] && !this.recentPeerActivityAt.has(evt.playerId)) return;
       void this.eventAction.send(evt, { target: evt.playerId }).catch(() => {});
     } else {
       void this.eventAction.send(evt).catch(() => {});
@@ -1032,6 +1144,8 @@ export class RoomClient {
     this.lastSyncedHostId = null;
     this.clockSamples = [];
     this.peerRttByUserId.clear();
+    this.recentPeerActivityAt.clear();
+    this.roomJoinedAtPerf = 0;
 
     if (oldRoom) {
       try {
@@ -1142,7 +1256,22 @@ export class RoomClient {
       };
     }
 
+    // Cross-check getUsers(), getPeers(), AND live recent packet senders so active WebRTC peers
+    // can never be missing from Host or Joiner rosters during handshake/snapshot races.
     const activeUserIds = new Set<string>([this.selfId, ...Object.keys(this.room.getUsers())]);
+    for (const peerInfo of Object.values(this.room.getPeers())) {
+      if (peerInfo.userId) {
+        activeUserIds.add(peerInfo.userId);
+      }
+    }
+    const nowPerf = performance.now();
+    for (const [uid, lastAt] of this.recentPeerActivityAt.entries()) {
+      if (nowPerf - lastAt <= 4500) {
+        activeUserIds.add(uid);
+      } else {
+        this.recentPeerActivityAt.delete(uid);
+      }
+    }
     const allProfiles = this.profileState ? this.profileState.getAll() : {};
 
     const candidates: Array<{
@@ -1178,12 +1307,23 @@ export class RoomClient {
       });
     }
 
-    // Deterministic host election: creator wins while present; otherwise lowest lexicographical active ID wins.
-    const sortedForHost = [...candidates].sort((a, b) => {
-      if (a.isCreator !== b.isCreator) return a.isCreator ? -1 : 1;
-      return a.id.localeCompare(b.id);
-    });
-    const hostId = sortedForHost[0]?.id ?? this.selfId;
+    // Deterministic host election:
+    // 1. An active room creator ALWAYS holds Host (cannot be dethroned by a late-mesh race).
+    // 2. Otherwise keep the incumbent matchState.hostId while still active.
+    // 3. Otherwise lowest lexicographical active ID wins (instant seamless migration).
+    const activeCreator = candidates
+      .filter((c) => c.isCreator)
+      .sort((a, b) => a.id.localeCompare(b.id))[0];
+    const incumbentHostId = this.currentMatch?.hostId;
+    let hostId: string;
+    if (activeCreator) {
+      hostId = activeCreator.id;
+    } else if (incumbentHostId && activeUserIds.has(incumbentHostId)) {
+      hostId = incumbentHostId;
+    } else {
+      const sortedForHost = [...candidates].sort((a, b) => a.id.localeCompare(b.id));
+      hostId = sortedForHost[0]?.id ?? this.selfId;
+    }
 
     // Display order: host first, then join order
     candidates.sort((a, b) => {
